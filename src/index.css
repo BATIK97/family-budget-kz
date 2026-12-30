@@ -1,0 +1,278 @@
+@import "tailwindcss";
+
+:root {
+  /* Графит + Серебро / Белый (как в АвтоУчёт KZ) + чистые финансовые акценты */
+  --bg-primary: #232730;
+  --bg-card: #2c313c;
+  --bg-card-top: #343a47;
+  --bg-card-bottom: #272b35;
+  --bg-elevated: #353c4a;
+  --bg-well: #1d2028;
+  --bg-input: #1e222b;
+  --bg-nav: rgba(31, 35, 43, 0.94);
+  --bg-sheet: #262a34;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-highlight: rgba(255, 255, 255, 0.13);
+  --text-primary: #f8fafc;
+  --text-secondary: #98a2b3;
+  --text-muted: #6c7688;
+  --accent: #f8fafc;
+  --accent-strong: #cbd5e1;
+  --accent-soft: rgba(248, 250, 252, 0.11);
+  --accent-border: rgba(226, 232, 240, 0.36);
+  --income: #34d399;
+  --income-soft: rgba(52, 211, 153, 0.14);
+  --expense: #fb7185;
+  --expense-soft: rgba(251, 113, 133, 0.14);
+  --whatsapp: #25d366;
+  --whatsapp-soft: rgba(37, 211, 102, 0.14);
+  --shadow-card:
+    0 10px 24px -6px rgba(0, 0, 0, 0.44),
+    0 2px 6px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-well:
+    inset 0 2px 5px rgba(0, 0, 0, 0.45),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-icon-btn:
+    0 5px 12px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --segment-active-bg: linear-gradient(180deg, #454d5c 0%, #323845 100%);
+  --segment-active-text: #ffffff;
+  --segment-active-border: rgba(255, 255, 255, 0.14);
+  --segment-active-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --btn-primary-bg: linear-gradient(135deg, #ffffff 0%, #e2e8f0 55%, #cbd5e1 100%);
+  --btn-primary-text: #161922;
+  --btn-primary-text-shadow: none;
+  --btn-primary-shadow:
+    0 8px 22px -4px rgba(248, 250, 252, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --hero-bg:
+    radial-gradient(circle at 12% 0%, rgba(255, 255, 255, 0.10), transparent 48%),
+    linear-gradient(145deg, #444b5a 0%, #313643 48%, #232731 100%);
+  --hero-border: rgba(255, 255, 255, 0.12);
+  --hero-shadow:
+    0 16px 32px -8px rgba(0, 0, 0, 0.50),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --hero-muted: #a6b0c0;
+  --hero-subtle: #808a9c;
+  --hero-accent: #e2e8f0;
+  --hero-divider: rgba(255, 255, 255, 0.09);
+  --sheet-shadow: 0 -14px 36px rgba(0, 0, 0, 0.52);
+  --nav-shadow: 0 -8px 24px rgba(0, 0, 0, 0.36);
+  color-scheme: dark;
+}
+
+html.light {
+  --bg-primary: #f2f4f8;
+  --bg-card: #ffffff;
+  --bg-card-top: #ffffff;
+  --bg-card-bottom: #ffffff;
+  --bg-elevated: #eef2f7;
+  --bg-well: #e9eef5;
+  --bg-input: #f8fafc;
+  --bg-nav: rgba(255, 255, 255, 0.94);
+  --bg-sheet: #ffffff;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-highlight: rgba(15, 23, 42, 0.09);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+  --accent-border: rgba(37, 99, 235, 0.45);
+  --income: #059669;
+  --income-soft: rgba(5, 150, 105, 0.12);
+  --expense: #e11d48;
+  --expense-soft: rgba(225, 29, 72, 0.11);
+  --whatsapp: #16a34a;
+  --whatsapp-soft: rgba(22, 163, 74, 0.12);
+  --shadow-card: 0 2px 10px -2px rgba(15, 23, 42, 0.06);
+  --shadow-well: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-icon-btn: 0 2px 6px rgba(15, 23, 42, 0.06);
+  --segment-active-bg: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  --segment-active-text: #ffffff;
+  --segment-active-border: transparent;
+  --segment-active-shadow: 0 3px 10px rgba(37, 99, 235, 0.30);
+  --btn-primary-bg: linear-gradient(95deg, #2563eb 0%, #3b82f6 100%);
+  --btn-primary-text: #ffffff;
+  --btn-primary-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  --btn-primary-shadow: 0 8px 20px -4px rgba(37, 99, 235, 0.35);
+  --hero-bg: linear-gradient(135deg, #2563eb 0%, #1d4ed8 52%, #3730a3 100%);
+  --hero-border: rgba(255, 255, 255, 0.14);
+  --hero-shadow: 0 12px 26px -6px rgba(30, 58, 138, 0.28);
+  --hero-muted: rgba(219, 234, 254, 0.85);
+  --hero-subtle: rgba(219, 234, 254, 0.68);
+  --hero-accent: #ffffff;
+  --hero-divider: rgba(255, 255, 255, 0.16);
+  --sheet-shadow: 0 -10px 30px rgba(15, 23, 42, 0.12);
+  --nav-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+  color-scheme: light;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-card {
+  background: linear-gradient(145deg, var(--bg-card-top), var(--bg-card-bottom));
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.app-well {
+  background-color: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-well);
+}
+
+.app-icon-btn {
+  background: linear-gradient(145deg, var(--bg-card-top), var(--bg-card-bottom));
+  border: 1px solid var(--border-highlight);
+  box-shadow: var(--shadow-icon-btn);
+}
+
+.app-segment-active {
+  background: var(--segment-active-bg);
+  color: var(--segment-active-text);
+  border: 1px solid var(--segment-active-border);
+  box-shadow: var(--segment-active-shadow);
+}
+
+.app-btn-primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  box-shadow: var(--btn-primary-shadow);
+  text-shadow: var(--btn-primary-text-shadow);
+}
+
+.app-pill-accent {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.app-hero-card {
+  background: var(--hero-bg);
+  border: 1px solid var(--hero-border);
+  box-shadow: var(--hero-shadow);
+}
+
+.app-sheet {
+  background-color: var(--bg-sheet);
+  border-top: 1px solid var(--border-highlight);
+  box-shadow: var(--sheet-shadow);
+}
+
+.app-nav {
+  background-color: var(--bg-nav);
+  border-top: 1px solid var(--border-subtle);
+  box-shadow: var(--nav-shadow);
+}
+
+.app-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--border-highlight);
+  margin: 0 auto 10px;
+}
+
+.app-input {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-well);
+  color: var(--text-primary);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.app-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--shadow-well), 0 0 0 3px var(--accent-soft);
+}
+
+input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  display: block;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.safe-header-pt {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+}
+
+.safe-pb {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 104px);
+}
+
+.safe-nav-pb {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+}
+
+.safe-modal-pb {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+}
+
+.safe-toast-top {
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+}
+
+@keyframes slideUpSheet {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.sheet-enter {
+  animation: slideUpSheet 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
