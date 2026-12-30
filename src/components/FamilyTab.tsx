@@ -450,7 +450,7 @@ export function FamilyTab({
               type="text"
               value={invitePaste}
               onChange={(e) => setInvitePaste(e.target.value)}
-              placeholder="Вставьте ссылку ?api=...&token=..."
+              placeholder="Вставьте ссылку ?t=... или ?s=...&t=..."
               className="w-full app-input rounded-xl px-3 py-2 text-xs font-mono"
             />
             <details className="text-[11px] text-[var(--text-secondary)]">

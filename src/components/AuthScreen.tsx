@@ -51,7 +51,7 @@ export function AuthScreen({ initialError, onAuthenticated, onEnterDemo }: AuthS
     setError(null);
     const parsed = applyInviteString(inviteText);
     if (!parsed.ok) {
-      setError('Не удалось найти ссылку приглашения с параметрами ?api=...&token=...');
+      setError('Не удалось найти ссылку приглашения (формат ?t=... или ?s=...&t=...)');
       return;
     }
     hapticMedium();
@@ -203,7 +203,7 @@ export function AuthScreen({ initialError, onAuthenticated, onEnterDemo }: AuthS
                 rows={3}
                 value={inviteText}
                 onChange={(e) => setInviteText(e.target.value)}
-                placeholder="https://...github.io/.../?api=...&token=..."
+                placeholder="https://...github.io/.../?t=..."
                 className="w-full app-input rounded-xl px-3 py-2.5 text-xs font-mono resize-none"
               />
 

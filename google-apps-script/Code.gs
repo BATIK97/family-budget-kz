@@ -179,8 +179,28 @@ function printInviteLinks() {
 
   for (let i = 0; i < members.length; i++) {
     const m = members[i];
-    const link = buildInviteUrl_(webUrl || 'https://batik97.github.io/family-budget-kz/', gasUrl || 'YOUR_GAS_EXEC_URL', m.accessToken);
-    Logger.log('[' + m.id + '] ' + m.name + ' (' + m.role + '):\n' + link);
+    const compactLink = buildInviteUrl_(
+      webUrl || 'https://batik97.github.io/family-budget-kz/',
+      gasUrl || 'YOUR_GAS_EXEC_URL',
+      m.accessToken
+    );
+    const shortLink =
+      (webUrl || 'https://batik97.github.io/family-budget-kz/').replace(/\?.*$/, '') +
+      '?t=' +
+      encodeURIComponent(m.accessToken);
+    Logger.log(
+      '[' +
+        m.id +
+        '] ' +
+        m.name +
+        ' (' +
+        m.role +
+        '):\n' +
+        'Универсальная: ' +
+        compactLink +
+        '\nКороткая (если задана VITE_API_URL на GitHub): ' +
+        shortLink
+    );
   }
 }
 
@@ -1041,9 +1061,14 @@ function ensureInitialized_(ss) {
 }
 
 function buildInviteUrl_(webAppUrl, gasUrl, token) {
-  const base = String(webAppUrl || '').trim();
-  const sep = base.indexOf('?') === -1 ? '?' : '&';
-  return base + sep + 'api=' + encodeURIComponent(gasUrl) + '&token=' + encodeURIComponent(token);
+  const base = String(webAppUrl || '').trim().replace(/\?.*$/, '');
+  const m = String(gasUrl || '')
+    .trim()
+    .match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{20,})\/exec/i);
+  if (m) {
+    return base + '?s=' + encodeURIComponent(m[1]) + '&t=' + encodeURIComponent(token);
+  }
+  return base + '?api=' + encodeURIComponent(gasUrl) + '&t=' + encodeURIComponent(token);
 }
 
 function jsonResponse_(obj) {

@@ -1,5 +1,5 @@
 import { AppSettings, AppState, FamilyMember, MemberId, Transaction } from '../types';
-import { normalizePhoneDigits } from '../utils/pwa';
+import { buildGasUrlFromId, normalizePhoneDigits } from '../utils/pwa';
 import { createDemoState } from './mockData';
 
 const CACHE_KEY = 'family_budget_kz_cache_v1';
@@ -55,7 +55,15 @@ function readUrlParam(paramName: string): string {
 }
 
 export function resolveApiUrl(): string {
-  // 1) Query/hash ?api=... из пригласительной ссылки WhatsApp
+  // 1a) Короткий параметр ?s=<DEPLOY_ID> из пригласительной ссылки WhatsApp
+  const fromShortId = buildGasUrlFromId(readUrlParam('s'));
+  if (fromShortId) {
+    localStorage.setItem(API_URL_KEY, fromShortId);
+    setCookie(API_COOKIE, fromShortId);
+    return fromShortId;
+  }
+
+  // 1b) Полный параметр ?api=... (обратная совместимость)
   const fromUrl = readUrlParam('api');
   if (fromUrl && /^https:\/\/script\.google\.com\//i.test(fromUrl)) {
     localStorage.setItem(API_URL_KEY, fromUrl);
@@ -84,7 +92,7 @@ export function resolveApiUrl(): string {
 }
 
 export function resolveAuthToken(): string {
-  const fromUrl = readUrlParam('token') || readUrlParam('key');
+  const fromUrl = readUrlParam('t') || readUrlParam('token') || readUrlParam('key');
   if (fromUrl.length >= 16) {
     localStorage.setItem(TOKEN_KEY, fromUrl);
     setCookie(TOKEN_COOKIE, fromUrl);
@@ -132,9 +140,10 @@ export function saveAuthToken(token: string) {
 export function clearAuthSession() {
   saveAuthToken('');
   localStorage.removeItem(DEMO_ACTIVE_KEY);
-  // Убираем ?token=... из URL при явном выходе, чтобы не вошло обратно автоматически
+  // Убираем ?t=... / ?token=... из URL при явном выходе, чтобы не вошло обратно автоматически
   if (typeof window !== 'undefined' && window.history?.replaceState) {
     const url = new URL(window.location.href);
+    url.searchParams.delete('t');
     url.searchParams.delete('token');
     url.searchParams.delete('key');
     window.history.replaceState({}, '', url.toString());
@@ -169,8 +178,14 @@ export function applyInviteString(raw: string): { ok: boolean; apiUrl: string; t
 
   try {
     const u = new URL(candidate);
-    const apiParam = (u.searchParams.get('api') || '').trim();
-    const tokenParam = (u.searchParams.get('token') || u.searchParams.get('key') || '').trim();
+    const shortIdUrl = buildGasUrlFromId(u.searchParams.get('s') || '');
+    const apiParam = shortIdUrl || (u.searchParams.get('api') || '').trim();
+    const tokenParam = (
+      u.searchParams.get('t') ||
+      u.searchParams.get('token') ||
+      u.searchParams.get('key') ||
+      ''
+    ).trim();
     if (apiParam) saveApiUrl(apiParam);
     if (tokenParam.length >= 16) saveAuthToken(tokenParam);
     return {

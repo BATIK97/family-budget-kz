@@ -79,15 +79,41 @@ export function getAppBaseUrl(settingsWebUrl?: string): string {
   return (settingsWebUrl || '').trim();
 }
 
+export function extractGasDeployId(apiUrl: string): string {
+  const m = (apiUrl || '').trim().match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{20,})\/exec/i);
+  return m ? m[1] : '';
+}
+
+export function buildGasUrlFromId(deployId: string): string {
+  const clean = (deployId || '').trim();
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(clean)) return '';
+  return `https://script.google.com/macros/s/${clean}/exec`;
+}
+
 export function buildMemberInviteLink(
   apiUrl: string,
   token: string,
   settingsWebUrl?: string
 ): string {
-  const base = getAppBaseUrl(settingsWebUrl);
-  if (!base || !apiUrl || !token) return '';
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}api=${encodeURIComponent(apiUrl)}&token=${encodeURIComponent(token)}`;
+  const base = getAppBaseUrl(settingsWebUrl).replace(/\?.*$/, '');
+  if (!base || !token) return '';
+
+  const envApi = (import.meta.env.VITE_API_URL || '').trim();
+  const cleanApi = (apiUrl || '').trim();
+
+  // Если URL Apps Script уже зашит в сборке GitHub Pages (VITE_API_URL) — делаем ультракороткую ссылку ?t=...
+  if (envApi && (!cleanApi || envApi === cleanApi)) {
+    return `${base}?t=${encodeURIComponent(token)}`;
+  }
+
+  // Иначе передаём только короткий ID развёртывания (?s=...&t=...) без длинного URL-кодирования
+  const deployId = extractGasDeployId(cleanApi);
+  if (deployId) {
+    return `${base}?s=${encodeURIComponent(deployId)}&t=${encodeURIComponent(token)}`;
+  }
+
+  if (!cleanApi) return '';
+  return `${base}?api=${encodeURIComponent(cleanApi)}&t=${encodeURIComponent(token)}`;
 }
 
 export function buildWhatsAppUrl(text: string, phone?: string): string {
