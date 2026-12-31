@@ -7,6 +7,7 @@ import { FamilyTab } from './components/FamilyTab';
 import { Header } from './components/Header';
 import { HistoryTab } from './components/HistoryTab';
 import { PullToRefresh } from './components/PullToRefresh';
+import { ScopeSwitcher } from './components/ScopeSwitcher';
 import { TransactionModal } from './components/TransactionModal';
 import {
   api,
@@ -22,6 +23,7 @@ import {
   AppState,
   CategoryId,
   FamilyMember,
+  MemberFilter,
   MemberId,
   ReceiptItem,
   TabId,
@@ -46,7 +48,25 @@ export default function App() {
 
   const [state, setState] = useState<AppState>(() => loadCachedState() || createDemoState());
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const [budgetScope, setBudgetScope] = useState<MemberFilter>(() => {
+    try {
+      const saved = localStorage.getItem('family_budget_kz_scope_v1');
+      if (saved === 'all' || saved === 'member1' || saved === 'member2') return saved;
+    } catch {
+      // ignore
+    }
+    return 'all';
+  });
   const [selectedMonthYM, setSelectedMonthYM] = useState<string>(() => getCurrentMonthYM());
+
+  const handleChangeScope = useCallback((next: MemberFilter) => {
+    setBudgetScope(next);
+    try {
+      localStorage.setItem('family_budget_kz_scope_v1', next);
+    } catch {
+      // ignore
+    }
+  }, []);
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
@@ -345,6 +365,14 @@ export default function App() {
       />
 
       <main className="max-w-lg mx-auto px-4 pt-3.5 safe-pb">
+        {activeTab !== 'family' && (
+          <ScopeSwitcher
+            members={state.members}
+            value={budgetScope}
+            onChange={handleChangeScope}
+          />
+        )}
+
         {activeTab === 'dashboard' && (
           <PullToRefresh
             enabled={!anyModalOpen}
@@ -354,6 +382,9 @@ export default function App() {
             <DashboardTab
               transactions={state.transactions}
               members={state.members}
+              currentMemberId={state.currentMemberId}
+              memberFilter={budgetScope}
+              onChangeMemberFilter={handleChangeScope}
               selectedMonthYM={selectedMonthYM}
               onChangeMonthYM={setSelectedMonthYM}
               onQuickAdd={(type, cat, qr) => openAddTransaction(type, cat, Boolean(qr))}
@@ -366,6 +397,7 @@ export default function App() {
           <HistoryTab
             transactions={state.transactions}
             members={state.members}
+            memberFilter={budgetScope}
             familyName={state.settings.familyName}
             onSelectTransaction={openEditTransaction}
           />
@@ -375,6 +407,8 @@ export default function App() {
           <AnalyticsTab
             transactions={state.transactions}
             members={state.members}
+            memberFilter={budgetScope}
+            onChangeMemberFilter={handleChangeScope}
             settings={state.settings}
             selectedMonthYM={selectedMonthYM}
             demoMode={demoMode}
@@ -416,7 +450,7 @@ export default function App() {
         initialType={initialType}
         initialCategory={initialCategory}
         autoScanQr={autoScanQr}
-        currentMemberId={state.currentMemberId}
+        currentMemberId={budgetScope !== 'all' ? budgetScope : state.currentMemberId}
         members={state.members}
         familyName={state.settings.familyName}
         saving={saving}

@@ -10,7 +10,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { CATEGORY_MAP } from '../constants/categories';
-import { AppSettings, FamilyMember, Transaction } from '../types';
+import { AppSettings, FamilyMember, MemberFilter, Transaction } from '../types';
 import {
   buildWeeklyWhatsAppPreview,
   formatMonthTitle,
@@ -26,6 +26,8 @@ import { buildWhatsAppUrl, hapticLight, hapticMedium, openExternalUrl } from '..
 interface AnalyticsTabProps {
   transactions: Transaction[];
   members: FamilyMember[];
+  memberFilter: MemberFilter;
+  onChangeMemberFilter: (next: MemberFilter) => void;
   settings: AppSettings;
   selectedMonthYM: string;
   demoMode: boolean;
@@ -37,6 +39,8 @@ interface AnalyticsTabProps {
 export function AnalyticsTab({
   transactions,
   members,
+  memberFilter,
+  onChangeMemberFilter,
   settings,
   selectedMonthYM,
   demoMode,
@@ -46,14 +50,27 @@ export function AnalyticsTab({
 }: AnalyticsTabProps) {
   const prevMonthYM = shiftMonthYM(selectedMonthYM, -1);
   const currentMonthYM = getCurrentMonthYM();
+  const activeMember = memberFilter !== 'all' ? members.find((m) => m.id === memberFilter) || null : null;
 
-  const curTx = useMemo(
+  const allCurTx = useMemo(
     () => transactions.filter((t) => t.date.startsWith(selectedMonthYM)),
     [transactions, selectedMonthYM]
   );
+  const curTx = useMemo(
+    () =>
+      memberFilter === 'all'
+        ? allCurTx
+        : allCurTx.filter((t) => t.memberId === memberFilter),
+    [allCurTx, memberFilter]
+  );
   const prevTx = useMemo(
-    () => transactions.filter((t) => t.date.startsWith(prevMonthYM)),
-    [transactions, prevMonthYM]
+    () =>
+      transactions.filter(
+        (t) =>
+          t.date.startsWith(prevMonthYM) &&
+          (memberFilter === 'all' || t.memberId === memberFilter)
+      ),
+    [transactions, prevMonthYM, memberFilter]
   );
 
   const curSum = useMemo(() => summarizeTransactions(curTx), [curTx]);
@@ -81,10 +98,10 @@ export function AnalyticsTab({
       ? Math.round(((curSum.income - prevSum.income) / prevSum.income) * 100)
       : null;
 
-  // Детализация по каждому участнику
+  // Детализация по каждому участнику (за выбранный месяц по всей семье)
   const memberDetails = useMemo(() => {
     return members.map((m) => {
-      const mTx = curTx.filter((t) => t.memberId === m.id);
+      const mTx = allCurTx.filter((t) => t.memberId === m.id);
       const sum = summarizeTransactions(mTx);
       const catMap = new Map<string, number>();
       let expCount = 0;
@@ -110,7 +127,7 @@ export function AnalyticsTab({
         topCat,
       };
     });
-  }, [members, curTx]);
+  }, [members, allCurTx]);
 
   const weeklyDigestText = useMemo(
     () => buildWeeklyWhatsAppPreview(transactions, members, settings.familyName),
@@ -140,7 +157,8 @@ export function AnalyticsTab({
         <div className="text-center">
           <div className="text-sm font-bold">{formatMonthTitle(selectedMonthYM)}</div>
           <div className="text-[11px] text-[var(--text-secondary)]">
-            Сравнение с {formatMonthTitle(prevMonthYM).toLowerCase()}
+            {activeMember ? `Личный (${activeMember.name})` : 'Общий семейный'} · сравнение с{' '}
+            {formatMonthTitle(prevMonthYM).toLowerCase()}
           </div>
         </div>
 
@@ -229,54 +247,81 @@ export function AnalyticsTab({
 
       {/* Разрез по участникам */}
       <section className="app-card rounded-2xl p-4 space-y-3">
-        <h2 className="text-sm font-semibold">Итоги по участникам</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">Итоги по участникам</h2>
+          {activeMember && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticLight();
+                onChangeMemberFilter('all');
+              }}
+              className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+            >
+              Показать общий
+            </button>
+          )}
+        </div>
         <div className="space-y-3">
-          {memberDetails.map((d) => (
-            <div key={d.member.id} className="app-well rounded-2xl p-3.5 space-y-2 tabular-nums">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: d.member.color }}
-                  />
-                  <span className="text-sm font-bold truncate">{d.member.name}</span>
-                </div>
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  Баланс: {formatTenge(d.balance, true)}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
-                <div>
-                  <div className="text-[10px] text-[var(--text-secondary)]">Доход</div>
-                  <div className="font-semibold text-[var(--income)]">
-                    +{formatTenge(d.income)}
+          {memberDetails.map((d) => {
+            const isSelected = memberFilter === d.member.id;
+            return (
+              <button
+                key={d.member.id}
+                type="button"
+                onClick={() => {
+                  hapticLight();
+                  onChangeMemberFilter(isSelected ? 'all' : d.member.id);
+                }}
+                className={`w-full text-left app-well rounded-2xl p-3.5 space-y-2 tabular-nums transition active:scale-[0.99] ${
+                  isSelected ? 'ring-1 ring-[var(--accent-border)]' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: d.member.color }}
+                    />
+                    <span className="text-sm font-bold truncate">{d.member.name}</span>
                   </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-[var(--text-secondary)]">Расход</div>
-                  <div className="font-semibold text-[var(--expense)]">
-                    −{formatTenge(d.expense)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-[var(--text-secondary)]">Ср. чек</div>
-                  <div className="font-semibold">
-                    {d.expCount > 0 ? formatTenge(d.avgCheck) : '—'}
-                  </div>
-                </div>
-              </div>
-
-              {d.topCat && (
-                <div className="text-[11px] text-[var(--text-secondary)] pt-1 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                  <span>Главная категория: {d.topCat.label}</span>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {formatTenge(d.topCat.amount)}
+                  <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                    Баланс: {formatTenge(d.balance, true)}
                   </span>
                 </div>
-              )}
-            </div>
-          ))}
+
+                <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
+                  <div>
+                    <div className="text-[10px] text-[var(--text-secondary)]">Доход</div>
+                    <div className="font-semibold text-[var(--income)]">
+                      +{formatTenge(d.income)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-[var(--text-secondary)]">Расход</div>
+                    <div className="font-semibold text-[var(--expense)]">
+                      −{formatTenge(d.expense)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-[var(--text-secondary)]">Ср. чек</div>
+                    <div className="font-semibold">
+                      {d.expCount > 0 ? formatTenge(d.avgCheck) : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                {d.topCat && (
+                  <div className="text-[11px] text-[var(--text-secondary)] pt-1 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <span>Главная категория: {d.topCat.label}</span>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {formatTenge(d.topCat.amount)}
+                    </span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
         </div>
       </section>
 

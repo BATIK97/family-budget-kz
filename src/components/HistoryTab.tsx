@@ -15,6 +15,7 @@ import { CategoryIcon } from './CategoryIcon';
 interface HistoryTabProps {
   transactions: Transaction[];
   members: FamilyMember[];
+  memberFilter: MemberFilter;
   familyName: string;
   onSelectTransaction: (tx: Transaction) => void;
 }
@@ -22,15 +23,16 @@ interface HistoryTabProps {
 export function HistoryTab({
   transactions,
   members,
+  memberFilter,
   familyName,
   onSelectTransaction,
 }: HistoryTabProps) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
-  const [memberFilter, setMemberFilter] = useState<MemberFilter>('all');
   const [catFilter, setCatFilter] = useState<CategoryId | 'all'>('all');
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const activeMember = memberFilter !== 'all' ? memberMap.get(memberFilter) || null : null;
 
   const visibleCategories = useMemo(() => {
     if (typeFilter === 'expense') return EXPENSE_CATEGORIES;
@@ -104,67 +106,30 @@ export function HistoryTab({
         </button>
       </div>
 
-      {/* Тип операции + Участник */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="app-well p-0.5 rounded-full flex items-center text-[11px]">
-          {(
-            [
-              { id: 'all', label: 'Все' },
-              { id: 'expense', label: 'Расходы' },
-              { id: 'income', label: 'Доходы' },
-            ] as { id: 'all' | TransactionType; label: string }[]
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                hapticLight();
-                setTypeFilter(item.id);
-                setCatFilter('all');
-              }}
-              className={`px-2.5 py-1.5 rounded-full font-semibold transition ${
-                typeFilter === item.id ? 'app-segment-active' : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+      {/* Тип операции */}
+      <div className="app-well p-1 rounded-full grid grid-cols-3 gap-1 text-xs">
+        {(
+          [
+            { id: 'all', label: 'Все' },
+            { id: 'expense', label: 'Расходы' },
+            { id: 'income', label: 'Доходы' },
+          ] as { id: 'all' | TransactionType; label: string }[]
+        ).map((item) => (
           <button
+            key={item.id}
             type="button"
             onClick={() => {
               hapticLight();
-              setMemberFilter('all');
+              setTypeFilter(item.id);
+              setCatFilter('all');
             }}
-            className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold transition shrink-0 ${
-              memberFilter === 'all'
-                ? 'app-segment-active'
-                : 'app-card text-[var(--text-secondary)]'
+            className={`py-1.5 rounded-full font-semibold transition ${
+              typeFilter === item.id ? 'app-segment-active' : 'text-[var(--text-secondary)]'
             }`}
           >
-            Оба
+            {item.label}
           </button>
-          {members.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => {
-                hapticLight();
-                setMemberFilter(m.id);
-              }}
-              className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition shrink-0 ${
-                memberFilter === m.id
-                  ? 'app-segment-active'
-                  : 'app-card text-[var(--text-secondary)]'
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: m.color }} />
-              <span className="max-w-[65px] truncate">{m.name}</span>
-            </button>
-          ))}
-        </div>
+        ))}
       </div>
 
       {/* Фильтр по категориям */}
@@ -204,12 +169,27 @@ export function HistoryTab({
       </div>
 
       {/* Итоговая полоска по текущему фильтру */}
-      <div className="app-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
-        <span className="text-[var(--income)] font-semibold">+{formatTenge(summary.income)}</span>
-        <span className="text-[var(--expense)] font-semibold">−{formatTenge(summary.expense)}</span>
-        <span className="font-bold text-[var(--text-primary)]">
-          = {formatTenge(summary.balance, true)}
-        </span>
+      <div className="app-card rounded-2xl px-3.5 py-2.5 space-y-1">
+        <div className="flex items-center justify-between text-[10px] text-[var(--text-secondary)]">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            {activeMember ? (
+              <>
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: activeMember.color }} />
+                Личные операции · {activeMember.name}
+              </>
+            ) : (
+              'Общий семейный бюджет'
+            )}
+          </span>
+          <span className="tabular-nums">{filtered.length} оп.</span>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+          <span className="text-[var(--income)] font-semibold">+{formatTenge(summary.income)}</span>
+          <span className="text-[var(--expense)] font-semibold">−{formatTenge(summary.expense)}</span>
+          <span className="font-bold text-[var(--text-primary)]">
+            = {formatTenge(summary.balance, true)}
+          </span>
+        </div>
       </div>
 
       {/* Лента операций */}

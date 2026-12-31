@@ -13,6 +13,7 @@ import {
   CategoryId,
   FamilyMember,
   MemberFilter,
+  MemberId,
   PeriodFilter,
   Transaction,
   TransactionType,
@@ -35,6 +36,9 @@ import { CategoryIcon } from './CategoryIcon';
 interface DashboardTabProps {
   transactions: Transaction[];
   members: FamilyMember[];
+  currentMemberId: MemberId;
+  memberFilter: MemberFilter;
+  onChangeMemberFilter: (next: MemberFilter) => void;
   selectedMonthYM: string;
   onChangeMonthYM: (ym: string) => void;
   onQuickAdd: (type: TransactionType, category?: CategoryId, openQr?: boolean) => void;
@@ -44,17 +48,20 @@ interface DashboardTabProps {
 export function DashboardTab({
   transactions,
   members,
+  currentMemberId,
+  memberFilter,
+  onChangeMemberFilter,
   selectedMonthYM,
   onChangeMonthYM,
   onQuickAdd,
   onSelectTransaction,
 }: DashboardTabProps) {
   const [period, setPeriod] = useState<PeriodFilter>('month');
-  const [memberFilter, setMemberFilter] = useState<MemberFilter>('all');
   const [donutType, setDonutType] = useState<TransactionType>('expense');
   const [selectedCat, setSelectedCat] = useState<CategoryId | null>(null);
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const activeMember = memberFilter !== 'all' ? memberMap.get(memberFilter) || null : null;
   const currentMonthYM = getCurrentMonthYM();
 
   const filtered = useMemo(
@@ -202,10 +209,10 @@ export function DashboardTab({
           ))}
         </div>
 
-        {/* Листалка месяца + фильтр участника */}
+        {/* Листалка месяца */}
         <div className="flex items-center justify-between gap-2">
           {period === 'month' ? (
-            <div className="flex items-center gap-1 app-card rounded-full px-1.5 py-1">
+            <div className="w-full flex items-center justify-between gap-1 app-card rounded-full px-1.5 py-1">
               <button
                 type="button"
                 onClick={() => {
@@ -223,7 +230,7 @@ export function DashboardTab({
                   hapticLight();
                   onChangeMonthYM(currentMonthYM);
                 }}
-                className="text-xs font-semibold px-1.5 whitespace-nowrap"
+                className="text-xs font-semibold px-2 whitespace-nowrap"
                 title="Вернуться к текущему месяцу"
               >
                 {formatMonthTitle(selectedMonthYM)}
@@ -245,45 +252,6 @@ export function DashboardTab({
               {period === 'year' ? `${selectedMonthYM.slice(0, 4)} год` : 'Вся история'}
             </span>
           )}
-
-          {/* Быстрый фильтр по участнику */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-            <button
-              type="button"
-              onClick={() => {
-                hapticLight();
-                setMemberFilter('all');
-              }}
-              className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold transition shrink-0 ${
-                memberFilter === 'all'
-                  ? 'app-segment-active'
-                  : 'app-card text-[var(--text-secondary)]'
-              }`}
-            >
-              Оба
-            </button>
-            {members.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  hapticLight();
-                  setMemberFilter(m.id);
-                }}
-                className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 transition shrink-0 ${
-                  memberFilter === m.id
-                    ? 'app-segment-active'
-                    : 'app-card text-[var(--text-secondary)]'
-                }`}
-              >
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: m.color }}
-                />
-                <span className="max-w-[70px] truncate">{m.name}</span>
-              </button>
-            ))}
-          </div>
         </div>
       </div>
 
@@ -291,13 +259,31 @@ export function DashboardTab({
       <section className="rounded-3xl app-hero-card text-white p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-[var(--hero-muted)] font-medium">
-              {period === 'month'
-                ? `Баланс · ${formatMonthTitle(selectedMonthYM)}`
-                : period === 'year'
-                  ? `Баланс за ${selectedMonthYM.slice(0, 4)} год`
-                  : 'Баланс за всё время'}
-            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/12 text-white/95">
+                {activeMember ? (
+                  <>
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: activeMember.color }}
+                    />
+                    <span>
+                      Личный · {activeMember.name}
+                      {activeMember.id === currentMemberId ? ' (вы)' : ''}
+                    </span>
+                  </>
+                ) : (
+                  <span>Общий семейный</span>
+                )}
+              </span>
+              <span className="text-xs text-[var(--hero-muted)] font-medium">
+                {period === 'month'
+                  ? formatMonthTitle(selectedMonthYM)
+                  : period === 'year'
+                    ? `${selectedMonthYM.slice(0, 4)} год`
+                    : 'всё время'}
+              </span>
+            </div>
             <div className="text-3xl font-bold tracking-tight mt-1 tabular-nums">
               {formatTenge(summary.balance, true)}
             </div>
@@ -406,7 +392,7 @@ export function DashboardTab({
               type="button"
               onClick={() => {
                 hapticLight();
-                setMemberFilter(isSelected ? 'all' : member.id);
+                onChangeMemberFilter(isSelected ? 'all' : member.id);
               }}
               className={`app-card rounded-2xl p-3.5 text-left transition active:scale-[0.98] ${
                 isSelected ? 'ring-1 ring-[var(--accent-border)]' : ''
