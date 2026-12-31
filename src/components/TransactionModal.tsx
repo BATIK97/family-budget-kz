@@ -3,21 +3,36 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
   ExternalLink,
+  FileText,
+  Loader2,
   QrCode,
+  ReceiptText,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  CATEGORY_MAP,
   DEFAULT_EXPENSE_CATEGORY,
   DEFAULT_INCOME_CATEGORY,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
 } from '../constants/categories';
-import { CategoryId, FamilyMember, MemberId, Transaction, TransactionType } from '../types';
-import { getTodayISO } from '../utils/format';
+import { api } from '../services/api';
+import {
+  CategoryId,
+  FamilyMember,
+  MemberId,
+  ReceiptItem,
+  Transaction,
+  TransactionType,
+} from '../types';
+import { formatDateRu, formatTenge, getTodayISO } from '../utils/format';
 import { hapticLight, hapticMedium, openExternalUrl } from '../utils/pwa';
-import { parseKazakhstanReceiptQR } from '../utils/qrParser';
+import { downloadReceiptTextFile, parseKazakhstanReceiptQR } from '../utils/qrParser';
 import { CategoryIcon } from './CategoryIcon';
 import { WebQrScannerModal } from './WebQrScannerModal';
 
@@ -29,11 +44,13 @@ interface TransactionModalProps {
   autoScanQr?: boolean;
   currentMemberId: MemberId;
   members: FamilyMember[];
+  familyName: string;
   saving: boolean;
   onClose: () => void;
   onSave: (
     data: Omit<Transaction, 'id' | 'createdBy' | 'createdAt'>,
-    id?: string
+    id?: string,
+    receiptOptions?: { receiptItems?: ReceiptItem[]; saveReceiptFile?: boolean }
   ) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
 }
@@ -46,6 +63,7 @@ export function TransactionModal({
   autoScanQr = false,
   currentMemberId,
   members,
+  familyName,
   saving,
   onClose,
   onSave,
@@ -62,6 +80,13 @@ export function TransactionModal({
   const [vendor, setVendor] = useState('');
   const [comment, setComment] = useState('');
   const [receiptUrl, setReceiptUrl] = useState('');
+  const [receiptFileUrl, setReceiptFileUrl] = useState('');
+  const [receiptItems, setReceiptItems] = useState<ReceiptItem[]>([]);
+  const [receiptItemsDirty, setReceiptItemsDirty] = useState(false);
+  const [saveReceiptFile, setSaveReceiptFile] = useState(true);
+  const [itemsExpanded, setItemsExpanded] = useState(true);
+  const [fetchingReceipt, setFetchingReceipt] = useState(false);
+  const [receiptNote, setReceiptNote] = useState<string | null>(null);
 
   const [webScannerOpen, setWebScannerOpen] = useState(false);
   const [qrStatus, setQrStatus] = useState<string | null>(null);
@@ -71,7 +96,12 @@ export function TransactionModal({
     if (!open) return;
     setConfirmDelete(false);
     setQrStatus(null);
+    setReceiptNote(null);
+    setFetchingReceipt(false);
     setWebScannerOpen(false);
+    setSaveReceiptFile(true);
+    setItemsExpanded(true);
+    setReceiptItemsDirty(false);
 
     if (editingTx) {
       setType(editingTx.type);
@@ -83,6 +113,27 @@ export function TransactionModal({
       setVendor(editingTx.vendor || '');
       setComment(editingTx.comment || '');
       setReceiptUrl(editingTx.receiptUrl || '');
+      setReceiptFileUrl(editingTx.receiptFileUrl || '');
+      setReceiptItems([]);
+
+      if (editingTx.receiptItemsCount && editingTx.receiptItemsCount > 0) {
+        let cancelled = false;
+        setFetchingReceipt(true);
+        api
+          .getReceiptItems(editingTx.id)
+          .then((res) => {
+            if (cancelled) return;
+            setReceiptItems(res.items || []);
+            if (res.fileUrl) setReceiptFileUrl(res.fileUrl);
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (!cancelled) setFetchingReceipt(false);
+          });
+        return () => {
+          cancelled = true;
+        };
+      }
     } else {
       const nextType = initialType;
       setType(nextType);
@@ -97,6 +148,8 @@ export function TransactionModal({
       setVendor('');
       setComment('');
       setReceiptUrl('');
+      setReceiptFileUrl('');
+      setReceiptItems([]);
       if (autoScanQr) {
         setTimeout(() => setWebScannerOpen(true), 120);
       }
@@ -112,6 +165,40 @@ export function TransactionModal({
     hapticLight();
     setType(nextType);
     setCategory(nextType === 'income' ? DEFAULT_INCOME_CATEGORY : DEFAULT_EXPENSE_CATEGORY);
+  };
+
+  const fetchItemsFromOfd = async (urlToFetch: string, alreadyHasAmount: boolean, alreadyHasDate: boolean) => {
+    if (!urlToFetch) return;
+    setFetchingReceipt(true);
+    setReceiptNote(null);
+    try {
+      const details = await api.fetchReceiptDetails(urlToFetch);
+      if (details.merchantName) {
+        setVendor((prev) => (prev.trim() ? prev : details.merchantName || ''));
+      }
+      if (details.date && !alreadyHasDate) {
+        setDate(details.date);
+      }
+      if (details.totalSum && details.totalSum > 0 && !alreadyHasAmount) {
+        setAmount(String(details.totalSum));
+      }
+      if (details.items && details.items.length > 0) {
+        setReceiptItems(details.items);
+        setReceiptItemsDirty(true);
+        setItemsExpanded(true);
+        setReceiptNote(null);
+      } else if (details.reason) {
+        setReceiptNote(details.reason);
+      }
+    } catch (err) {
+      setReceiptNote(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось загрузить перечень покупок (сумма и дата из QR сохранены)'
+      );
+    } finally {
+      setFetchingReceipt(false);
+    }
   };
 
   const applyQrString = (raw: string) => {
@@ -131,11 +218,37 @@ export function TransactionModal({
     if (parsed.receiptUrl) {
       setReceiptUrl(parsed.receiptUrl);
     }
+    const parts: string[] = [];
+    if (parsed.amount !== null) parts.push(formatTenge(parsed.amount));
+    if (parsed.date) parts.push(formatDateRu(parsed.date));
     setQrStatus(
       `Чек распознан${parsed.ofdHost ? ` (${parsed.ofdHost})` : ''}${
-        parsed.amount ? `: ${parsed.amount} ₸` : ''
+        parts.length > 0 ? `: ${parts.join(' · ')}` : ''
       }`
     );
+
+    if (parsed.receiptUrl) {
+      fetchItemsFromOfd(parsed.receiptUrl, parsed.amount !== null, Boolean(parsed.date));
+    }
+  };
+
+  const handleDownloadReceiptTxt = () => {
+    if (receiptItems.length === 0) return;
+    hapticLight();
+    const mem = members.find((m) => m.id === memberId);
+    const cat = CATEGORY_MAP[category];
+    const numAmount = parseFloat(amount.replace(/\s+/g, '').replace(',', '.')) || 0;
+    downloadReceiptTextFile({
+      familyName,
+      date: date || getTodayISO(),
+      vendor: vendor.trim(),
+      title: title.trim(),
+      memberName: mem?.name || '',
+      categoryLabel: cat ? `${cat.emoji} ${cat.label}` : category,
+      totalAmount: numAmount,
+      receiptUrl: receiptUrl.trim(),
+      items: receiptItems,
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -145,6 +258,10 @@ export function TransactionModal({
       return;
     }
     hapticMedium();
+    const receiptOpts =
+      !editingTx || receiptItemsDirty
+        ? { receiptItems, saveReceiptFile }
+        : undefined;
     await onSave(
       {
         type,
@@ -156,8 +273,10 @@ export function TransactionModal({
         vendor: vendor.trim(),
         comment: comment.trim(),
         receiptUrl: receiptUrl.trim(),
+        receiptFileUrl: receiptFileUrl.trim() || undefined,
       },
-      editingTx?.id
+      editingTx?.id,
+      receiptOpts
     );
   };
 
@@ -383,6 +502,96 @@ export function TransactionModal({
               </label>
             </div>
 
+            {fetchingReceipt && (
+              <div className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] text-xs text-[var(--text-secondary)] flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
+                <span>Загружаем перечень покупок с ОФД…</span>
+              </div>
+            )}
+
+            {receiptNote && !fetchingReceipt && receiptItems.length === 0 && (
+              <div className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                {receiptNote}
+              </div>
+            )}
+
+            {receiptItems.length > 0 && (
+              <div className="rounded-2xl app-card p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setItemsExpanded((v) => !v)}
+                    className="flex items-center gap-1.5 text-xs font-semibold text-left"
+                  >
+                    <ReceiptText className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                    <span>Перечень покупок ({receiptItems.length} поз.)</span>
+                    {itemsExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadReceiptTxt}
+                    className="px-2.5 py-1 rounded-full app-pill-accent text-[11px] font-semibold inline-flex items-center gap-1 active:scale-95 transition shrink-0"
+                    title="Скачать список покупок отдельным файлом .txt"
+                  >
+                    <Download className="w-3 h-3" />
+                    .txt
+                  </button>
+                </div>
+
+                {itemsExpanded && (
+                  <div className="max-h-40 overflow-y-auto divide-y divide-[var(--border-subtle)] rounded-xl app-well px-2.5 py-1">
+                    {receiptItems.map((it, idx) => (
+                      <div
+                        key={idx}
+                        className="py-1.5 flex items-start justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium leading-snug break-words">{it.name}</div>
+                          <div className="text-[10px] text-[var(--text-secondary)] tabular-nums">
+                            {it.quantity} × {formatTenge(it.price)}
+                          </div>
+                        </div>
+                        <div className="font-semibold shrink-0 tabular-nums">
+                          {formatTenge(it.sum)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={saveReceiptFile}
+                      onChange={(e) => {
+                        setSaveReceiptFile(e.target.checked);
+                        setReceiptItemsDirty(true);
+                      }}
+                      className="w-4 h-4 accent-emerald-500"
+                    />
+                    <span>Сохранить файлом в Google Диск</span>
+                  </label>
+
+                  {receiptFileUrl && (
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrl(receiptFileUrl)}
+                      className="text-[var(--accent)] font-semibold inline-flex items-center gap-1 shrink-0 hover:underline"
+                    >
+                      <FileText className="w-3 h-3" />
+                      Файл
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {receiptUrl && (
               <div className="flex items-center justify-between gap-2 text-xs px-3 py-2 rounded-xl bg-[var(--bg-elevated)]">
                 <button
@@ -393,13 +602,29 @@ export function TransactionModal({
                   <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Чек ОФД прикреплён</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setReceiptUrl('')}
-                  className="text-[var(--text-secondary)] hover:text-rose-400 shrink-0"
-                >
-                  Убрать
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {receiptItems.length === 0 && !fetchingReceipt && (
+                    <button
+                      type="button"
+                      onClick={() => fetchItemsFromOfd(receiptUrl, Boolean(amount), Boolean(date))}
+                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                    >
+                      Загрузить товары
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReceiptUrl('');
+                      setReceiptFileUrl('');
+                      setReceiptItems([]);
+                      setReceiptItemsDirty(true);
+                    }}
+                    className="text-[var(--text-secondary)] hover:text-rose-400"
+                  >
+                    Убрать
+                  </button>
+                </div>
               </div>
             )}
           </div>

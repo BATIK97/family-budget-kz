@@ -23,6 +23,7 @@ import {
   CategoryId,
   FamilyMember,
   MemberId,
+  ReceiptItem,
   TabId,
   Transaction,
   TransactionType,
@@ -178,18 +179,22 @@ export default function App() {
 
   const handleSaveTransaction = async (
     data: Omit<Transaction, 'id' | 'createdBy' | 'createdAt'>,
-    id?: string
+    id?: string,
+    receiptOptions?: { receiptItems?: ReceiptItem[]; saveReceiptFile?: boolean }
   ) => {
     setSaving(true);
     try {
       const next = id
-        ? await api.updateTransaction({
-            ...data,
-            id,
-            createdBy: editingTx?.createdBy || state.currentMemberId,
-            createdAt: editingTx?.createdAt || new Date().toISOString(),
-          })
-        : await api.addTransaction(data);
+        ? await api.updateTransaction(
+            {
+              ...data,
+              id,
+              createdBy: editingTx?.createdBy || state.currentMemberId,
+              createdAt: editingTx?.createdAt || new Date().toISOString(),
+            },
+            receiptOptions
+          )
+        : await api.addTransaction(data, receiptOptions);
       setState(next);
       setTxModalOpen(false);
       showToast(
@@ -197,7 +202,9 @@ export default function App() {
           ? 'Операция обновлена'
           : data.type === 'income'
             ? 'Доход добавлен'
-            : 'Расход добавлен'
+            : receiptOptions?.receiptItems?.length
+              ? `Расход и чек (${receiptOptions.receiptItems.length} поз.) сохранены`
+              : 'Расход добавлен'
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Не удалось сохранить', 'err');
@@ -411,6 +418,7 @@ export default function App() {
         autoScanQr={autoScanQr}
         currentMemberId={state.currentMemberId}
         members={state.members}
+        familyName={state.settings.familyName}
         saving={saving}
         onClose={() => setTxModalOpen(false)}
         onSave={handleSaveTransaction}

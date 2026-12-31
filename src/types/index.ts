@@ -41,6 +41,24 @@ export interface FamilyMember {
   active: boolean;
 }
 
+export interface ReceiptItem {
+  name: string;
+  quantity: number;
+  price: number;
+  sum: number;
+  barcode?: string;
+}
+
+export interface FetchedReceiptDetails {
+  available: boolean;
+  provider?: string;
+  merchantName?: string;
+  date?: string; // YYYY-MM-DD
+  totalSum?: number;
+  items: ReceiptItem[];
+  reason?: string;
+}
+
 export interface Transaction {
   id: string;
   type: TransactionType;
@@ -52,6 +70,8 @@ export interface Transaction {
   vendor: string;
   comment: string;
   receiptUrl: string;
+  receiptFileUrl?: string;
+  receiptItemsCount?: number;
   createdBy: MemberId;
   createdAt: string;
 }

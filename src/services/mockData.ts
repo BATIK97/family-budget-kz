@@ -55,6 +55,7 @@ export function createDemoState(): AppState {
       vendor: 'Magnum',
       comment: 'Мясо, овощи, молочка',
       receiptUrl: 'https://consumer.oofd.kz/',
+      receiptItemsCount: 4,
       createdBy: 'member2',
       createdAt: `${today}T13:20:00.000Z`,
     },

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Download, ExternalLink, ReceiptText, Search } from 'lucide-react';
+import { Download, ExternalLink, FileText, ReceiptText, Search } from 'lucide-react';
 import {
   ALL_CATEGORIES,
   CATEGORY_MAP,
@@ -280,18 +280,41 @@ export function HistoryTab({
                             </p>
                           )}
 
-                          {t.receiptUrl && (
-                            <button
-                              type="button"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                openExternalUrl(t.receiptUrl);
-                              }}
-                              className="inline-flex items-center gap-1 mt-1.5 text-[11px] font-medium text-[var(--accent)] hover:underline"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                              Электронный чек ОФД
-                            </button>
+                          {(t.receiptUrl || t.receiptFileUrl || (t.receiptItemsCount && t.receiptItemsCount > 0)) && (
+                            <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
+                              {t.receiptItemsCount && t.receiptItemsCount > 0 ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full app-pill-accent tabular-nums">
+                                  <ReceiptText className="w-3 h-3" />
+                                  {t.receiptItemsCount} поз.
+                                </span>
+                              ) : null}
+                              {t.receiptFileUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    openExternalUrl(t.receiptFileUrl!);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:underline"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  Файл чека
+                                </button>
+                              )}
+                              {t.receiptUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    openExternalUrl(t.receiptUrl);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  Чек ОФД
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>

@@ -1,9 +1,18 @@
-import { AppSettings, AppState, FamilyMember, MemberId, Transaction } from '../types';
+import {
+  AppSettings,
+  AppState,
+  FamilyMember,
+  FetchedReceiptDetails,
+  MemberId,
+  ReceiptItem,
+  Transaction,
+} from '../types';
 import { buildGasUrlFromId, normalizePhoneDigits } from '../utils/pwa';
 import { createDemoState } from './mockData';
 
 const CACHE_KEY = 'family_budget_kz_cache_v1';
 const DEMO_KEY = 'family_budget_kz_demo_v1';
+const DEMO_RECEIPTS_KEY = 'family_budget_kz_demo_receipts_v1';
 const DEMO_ACTIVE_KEY = 'family_budget_kz_demo_mode_v1';
 const API_URL_KEY = 'family_budget_kz_api_url_v1';
 const TOKEN_KEY = 'family_budget_kz_token_v1';
@@ -230,6 +239,34 @@ function getDemoState(): AppState {
   return fresh;
 }
 
+function getDemoReceiptsMap(): Record<string, ReceiptItem[]> {
+  try {
+    const raw = localStorage.getItem(DEMO_RECEIPTS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, ReceiptItem[]>;
+  } catch {
+    // ignore
+  }
+  return {
+    demo_3: [
+      { name: 'Молоко Простоквашино 2.5% 930мл', quantity: 2, price: 645, sum: 1290 },
+      { name: 'Филе куриное охлаждённое (кг)', quantity: 1.4, price: 2450, sum: 3430 },
+      { name: 'Овощи и фрукты сезонные', quantity: 1, price: 8930, sum: 8930 },
+      { name: 'Сыр, хлеб и бакалея', quantity: 1, price: 14800, sum: 14800 },
+    ],
+  };
+}
+
+function saveDemoReceiptItems(txId: string, items: ReceiptItem[]) {
+  try {
+    const map = getDemoReceiptsMap();
+    if (items.length > 0) map[txId] = items;
+    else delete map[txId];
+    localStorage.setItem(DEMO_RECEIPTS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
 function sortTransactions(list: Transaction[]): Transaction[] {
   return list.slice().sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? 1 : -1;
@@ -299,14 +336,43 @@ export const api = {
     return state;
   },
 
+  async fetchReceiptDetails(receiptUrl: string): Promise<FetchedReceiptDetails> {
+    if (isDemoModeActive()) {
+      return {
+        available: true,
+        provider: 'demo-ofd',
+        merchantName: 'MAGNUM CASH&CARRY (Демо)',
+        items: [
+          { name: 'Молоко 2.5% 1л', quantity: 2, price: 620, sum: 1240 },
+          { name: 'Хлеб пшеничный нарезной', quantity: 1, price: 260, sum: 260 },
+          { name: 'Яйцо куриное С1 (10 шт)', quantity: 1, price: 890, sum: 890 },
+        ],
+      };
+    }
+    return callGasApi<FetchedReceiptDetails>('fetchReceiptDetails', { receiptUrl });
+  },
+
+  async getReceiptItems(txId: string): Promise<{ items: ReceiptItem[]; fileUrl: string }> {
+    if (isDemoModeActive()) {
+      const map = getDemoReceiptsMap();
+      return { items: map[txId] || [], fileUrl: '' };
+    }
+    return callGasApi<{ items: ReceiptItem[]; fileUrl: string }>('getReceiptItems', { txId });
+  },
+
   async addTransaction(
-    tx: Omit<Transaction, 'id' | 'createdBy' | 'createdAt'>
+    tx: Omit<Transaction, 'id' | 'createdBy' | 'createdAt'>,
+    receiptOptions?: { receiptItems?: ReceiptItem[]; saveReceiptFile?: boolean }
   ): Promise<AppState> {
+    const items = receiptOptions?.receiptItems || [];
     if (isDemoModeActive()) {
       const state = getDemoState();
+      const id = 'tx_' + Date.now();
+      if (items.length > 0) saveDemoReceiptItems(id, items);
       const newTx: Transaction = {
         ...tx,
-        id: 'tx_' + Date.now(),
+        id,
+        receiptItemsCount: items.length,
         createdBy: state.currentMemberId,
         createdAt: new Date().toISOString(),
       };
@@ -317,30 +383,47 @@ export const api = {
       saveCachedState(next);
       return next;
     }
-    const state = await callGasApi<AppState>(
-      'addTransaction',
-      tx as unknown as Record<string, unknown>
-    );
+    const state = await callGasApi<AppState>('addTransaction', {
+      ...(tx as unknown as Record<string, unknown>),
+      receiptItems: items,
+      saveReceiptFile: receiptOptions?.saveReceiptFile !== false,
+    });
     saveCachedState(state);
     return state;
   },
 
-  async updateTransaction(tx: Transaction): Promise<AppState> {
+  async updateTransaction(
+    tx: Transaction,
+    receiptOptions?: { receiptItems?: ReceiptItem[]; saveReceiptFile?: boolean }
+  ): Promise<AppState> {
     if (isDemoModeActive()) {
       const state = getDemoState();
+      if (receiptOptions?.receiptItems) {
+        saveDemoReceiptItems(tx.id, receiptOptions.receiptItems);
+      }
+      const updatedTx: Transaction = {
+        ...tx,
+        receiptItemsCount: receiptOptions?.receiptItems
+          ? receiptOptions.receiptItems.length
+          : tx.receiptItemsCount,
+      };
       const next: AppState = {
         ...state,
         transactions: sortTransactions(
-          state.transactions.map((item) => (item.id === tx.id ? tx : item))
+          state.transactions.map((item) => (item.id === tx.id ? updatedTx : item))
         ),
       };
       saveCachedState(next);
       return next;
     }
-    const state = await callGasApi<AppState>(
-      'updateTransaction',
-      tx as unknown as Record<string, unknown>
-    );
+    const payload: Record<string, unknown> = {
+      ...(tx as unknown as Record<string, unknown>),
+    };
+    if (receiptOptions?.receiptItems !== undefined) {
+      payload.receiptItems = receiptOptions.receiptItems;
+      payload.saveReceiptFile = receiptOptions.saveReceiptFile !== false;
+    }
+    const state = await callGasApi<AppState>('updateTransaction', payload);
     saveCachedState(state);
     return state;
   },
