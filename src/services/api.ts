@@ -63,41 +63,122 @@ function readUrlParam(paramName: string): string {
   return '';
 }
 
-export function resolveApiUrl(): string {
+export type ApiUrlSource = 'url' | 'storage' | 'env' | 'none';
+
+export function normalizeGasExecUrl(raw: string): string {
+  const trimmed = String(raw || '')
+    .trim()
+    .replace(/^["'«»]+|["'«»]+$/g, '');
+  if (!trimmed) return '';
+
+  // Если вставили только ID развёртывания (например AKfycb...)
+  if (/^[A-Za-z0-9_-]{20,}$/.test(trimmed)) {
+    return `https://script.google.com/macros/s/${trimmed}/exec`;
+  }
+
+  // Если вставили текст со ссылкой script.google.com внутри — извлекаем ссылку
+  const urlMatch = trimmed.match(/https?:\/\/script\.google\.com\/[^\s"'<>]+/i);
+  const candidate = urlMatch ? urlMatch[0] : trimmed;
+
+  // Нормализуем /macros/u/0/s/.../exec, /macros/s/.../exec/, /a/macros/<domain>/s/.../exec
+  const idMatch = candidate.match(
+    /^https?:\/\/script\.google\.com\/(?:a\/macros\/([^/]+)\/|macros\/(?:u\/\d+\/)?)s\/([A-Za-z0-9_-]{20,})\/exec\/?(?:[?#].*)?$/i
+  );
+  if (idMatch) {
+    const workspaceDomain = idMatch[1];
+    const deployId = idMatch[2];
+    if (workspaceDomain) {
+      return `https://script.google.com/a/macros/${workspaceDomain}/s/${deployId}/exec`;
+    }
+    return `https://script.google.com/macros/s/${deployId}/exec`;
+  }
+
+  return trimmed;
+}
+
+export function isValidGasExecUrl(url: string): boolean {
+  const norm = normalizeGasExecUrl(url);
+  return /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+\/|macros\/)s\/[A-Za-z0-9_-]{20,}\/exec$/i.test(
+    norm
+  );
+}
+
+export function describeInvalidGasUrl(rawUrl: string, source?: ApiUrlSource): string {
+  const clean = String(rawUrl || '').trim();
+  const srcLabel =
+    source === 'env'
+      ? ' (из переменной GitHub VITE_API_URL)'
+      : source === 'storage'
+        ? ' (из сохранённых настроек устройства)'
+        : source === 'url'
+          ? ' (из ссылки входа)'
+          : '';
+  const preview = clean.length > 72 ? clean.slice(0, 69) + '…' : clean;
+
+  if (!clean) {
+    return 'URL Google Apps Script не указан. Вставьте ссылку …/exec в «Семья → Google Таблица (API)».';
+  }
+  if (/YOUR_GAS_EXEC_URL|YOUR_DEPLOY_ID/i.test(clean)) {
+    return `Указана заглушка вместо реального URL${srcLabel}: «${preview}». Вставьте ссылку …/exec из «Управление развёртываниями» Apps Script.`;
+  }
+  if (/docs\.google\.com\/spreadsheets/i.test(clean)) {
+    return `Вставлена ссылка на саму Google Таблицу${srcLabel}, а нужен URL веб-приложения Apps Script (https://script.google.com/macros/s/…/exec).`;
+  }
+  if (/script\.google\.com\/.*\/edit/i.test(clean) || /script\.google\.com\/home\/projects/i.test(clean)) {
+    return `Вставлена ссылка на редактор Apps Script${srcLabel}, а нужен URL веб-приложения из «Начать развёртывание → Управление развёртываниями» (…/exec).`;
+  }
+  if (/\/dev(?:[/?#]|$)/i.test(clean)) {
+    return `Указана тестовая ссылка /dev${srcLabel}, а нужна рабочая ссылка, оканчивающаяся на /exec.`;
+  }
+  return `Неверный формат URL${srcLabel}: «${preview}». Нужен URL веб-приложения вида https://script.google.com/macros/s/.../exec`;
+}
+
+export function resolveApiUrlInfo(): { url: string; source: ApiUrlSource } {
   // 1a) Короткий параметр ?s=<DEPLOY_ID> из пригласительной ссылки WhatsApp
   const fromShortId = buildGasUrlFromId(readUrlParam('s'));
   if (fromShortId) {
     localStorage.setItem(API_URL_KEY, fromShortId);
     setCookie(API_COOKIE, fromShortId);
-    return fromShortId;
+    return { url: fromShortId, source: 'url' };
   }
 
   // 1b) Полный параметр ?api=... (обратная совместимость)
-  const fromUrl = readUrlParam('api');
-  if (fromUrl && /^https:\/\/script\.google\.com\//i.test(fromUrl)) {
+  const fromUrl = normalizeGasExecUrl(readUrlParam('api'));
+  if (fromUrl && isValidGasExecUrl(fromUrl)) {
     localStorage.setItem(API_URL_KEY, fromUrl);
     setCookie(API_COOKIE, fromUrl);
-    return fromUrl;
+    return { url: fromUrl, source: 'url' };
   }
 
-  // 2) Переменная сборки VITE_API_URL (если задана на GitHub Actions)
-  const envUrl = (import.meta.env.VITE_API_URL || '').trim();
-  if (envUrl) return envUrl;
-
-  // 3) localStorage или Cookie (для переноса из Safari в iOS Home Screen PWA)
+  // 2) Валидный URL из localStorage или Cookie (ручной ввод в приложении имеет приоритет над ошибочным VITE_API_URL)
+  let rawStored = '';
   if (typeof window !== 'undefined') {
     const fromLs = (localStorage.getItem(API_URL_KEY) || '').trim();
-    if (fromLs) {
-      setCookie(API_COOKIE, fromLs);
-      return fromLs;
-    }
     const fromCookie = getCookie(API_COOKIE).trim();
-    if (fromCookie) {
-      localStorage.setItem(API_URL_KEY, fromCookie);
-      return fromCookie;
+    rawStored = fromLs || fromCookie;
+    const normStored = normalizeGasExecUrl(rawStored);
+    if (normStored && isValidGasExecUrl(normStored)) {
+      if (fromLs !== normStored) localStorage.setItem(API_URL_KEY, normStored);
+      setCookie(API_COOKIE, normStored);
+      return { url: normStored, source: 'storage' };
     }
   }
-  return '';
+
+  // 3) Валидная переменная сборки VITE_API_URL (если задана на GitHub Actions)
+  const rawEnv = (import.meta.env.VITE_API_URL || '').trim();
+  const normEnv = normalizeGasExecUrl(rawEnv);
+  if (normEnv && isValidGasExecUrl(normEnv)) {
+    return { url: normEnv, source: 'env' };
+  }
+
+  // 4) Фолбэк для диагностики: возвращаем невалидное значение, чтобы показать пользователю причину
+  if (rawStored) return { url: rawStored, source: 'storage' };
+  if (rawEnv) return { url: rawEnv, source: 'env' };
+  return { url: '', source: 'none' };
+}
+
+export function resolveApiUrl(): string {
+  return resolveApiUrlInfo().url;
 }
 
 export function resolveAuthToken(): string {
@@ -124,7 +205,7 @@ export function resolveAuthToken(): string {
 }
 
 export function saveApiUrl(url: string) {
-  const cleaned = url.trim();
+  const cleaned = normalizeGasExecUrl(url);
   if (cleaned) {
     localStorage.setItem(API_URL_KEY, cleaned);
     setCookie(API_COOKIE, cleaned);
@@ -188,7 +269,7 @@ export function applyInviteString(raw: string): { ok: boolean; apiUrl: string; t
   try {
     const u = new URL(candidate);
     const shortIdUrl = buildGasUrlFromId(u.searchParams.get('s') || '');
-    const apiParam = shortIdUrl || (u.searchParams.get('api') || '').trim();
+    const apiParam = shortIdUrl || normalizeGasExecUrl(u.searchParams.get('api') || '');
     const tokenParam = (
       u.searchParams.get('t') ||
       u.searchParams.get('token') ||
@@ -284,12 +365,6 @@ function isNetworkFetchError(err: unknown): boolean {
   );
 }
 
-function isValidGasExecUrl(url: string): boolean {
-  return /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec(?:[?#].*)?$/i.test(
-    url.trim()
-  );
-}
-
 function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -299,14 +374,12 @@ async function callGasApi<T>(
   data: Record<string, unknown> = {},
   options?: { skipToken?: boolean; apiUrlOverride?: string; timeoutMs?: number; retries?: number }
 ): Promise<T> {
-  const apiUrl = (options?.apiUrlOverride || resolveApiUrl()).trim();
-  if (!apiUrl) {
-    throw new Error('Не указан URL Google Apps Script');
-  }
-  if (!isValidGasExecUrl(apiUrl)) {
-    throw new Error(
-      'Неверный URL Google Apps Script — нужна ссылка вида https://script.google.com/macros/s/.../exec'
-    );
+  const info = options?.apiUrlOverride
+    ? { url: normalizeGasExecUrl(options.apiUrlOverride), source: 'storage' as ApiUrlSource }
+    : resolveApiUrlInfo();
+  const apiUrl = normalizeGasExecUrl(info.url);
+  if (!apiUrl || !isValidGasExecUrl(apiUrl)) {
+    throw new Error(describeInvalidGasUrl(info.url, info.source));
   }
 
   const token = options?.skipToken ? '' : resolveAuthToken();
@@ -432,11 +505,13 @@ export const api = {
     );
   },
 
-  async pingServer(): Promise<{ ok: boolean; detail: string }> {
-    const apiUrl = resolveApiUrl().trim();
-    if (!apiUrl) return { ok: false, detail: 'URL Google Apps Script не указан' };
-    if (!isValidGasExecUrl(apiUrl)) {
-      return { ok: false, detail: 'Неверный формат URL (нужен https://script.google.com/macros/s/.../exec)' };
+  async pingServer(apiUrlOverride?: string): Promise<{ ok: boolean; detail: string }> {
+    const info = apiUrlOverride?.trim()
+      ? { url: apiUrlOverride.trim(), source: 'storage' as ApiUrlSource }
+      : resolveApiUrlInfo();
+    const apiUrl = normalizeGasExecUrl(info.url);
+    if (!apiUrl || !isValidGasExecUrl(apiUrl)) {
+      return { ok: false, detail: describeInvalidGasUrl(info.url, info.source) };
     }
     const pingUrl = `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}_=${Date.now()}`;
     let lastErr: unknown = null;

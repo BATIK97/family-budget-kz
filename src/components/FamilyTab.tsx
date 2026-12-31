@@ -18,7 +18,10 @@ import { DIGEST_DAY_OPTIONS, MEMBER_COLOR_PRESETS } from '../constants/categorie
 import {
   api,
   applyInviteString,
+  isValidGasExecUrl,
+  normalizeGasExecUrl,
   resolveApiUrl,
+  resolveApiUrlInfo,
   resolveAuthToken,
   saveApiUrl,
   saveAuthToken,
@@ -81,7 +84,11 @@ export function FamilyTab({
   const [digestDay, setDigestDay] = useState<DigestDay>(settings.digestDay);
   const [digestHour, setDigestHour] = useState<number>(settings.digestHour);
 
-  const [showConnection, setShowConnection] = useState(false);
+  const apiInfo = resolveApiUrlInfo();
+  const apiUrl = apiInfo.url;
+  const apiUrlValid = isValidGasExecUrl(apiUrl);
+
+  const [showConnection, setShowConnection] = useState(() => !demoMode && !apiUrlValid);
   const [invitePaste, setInvitePaste] = useState('');
   const [apiUrlInput, setApiUrlInput] = useState(() => resolveApiUrl());
   const [tokenInput, setTokenInput] = useState(() => resolveAuthToken());
@@ -96,8 +103,6 @@ export function FamilyTab({
     setDigestDay(settings.digestDay);
     setDigestHour(settings.digestHour);
   }, [settings]);
-
-  const apiUrl = resolveApiUrl();
 
   const handleCopyInvite = async (member: FamilyMember) => {
     if (!member.accessToken) return;
@@ -138,14 +143,17 @@ export function FamilyTab({
   };
 
   const handleSaveConnection = () => {
+    setPingResult(null);
     if (invitePaste.trim()) {
       applyInviteString(invitePaste);
       setApiUrlInput(resolveApiUrl());
       setTokenInput(resolveAuthToken());
       setInvitePaste('');
     } else {
-      saveApiUrl(apiUrlInput);
+      const normalized = normalizeGasExecUrl(apiUrlInput);
+      saveApiUrl(normalized);
       saveAuthToken(tokenInput);
+      setApiUrlInput(normalized);
     }
     hapticMedium();
     onConnectionChanged();
@@ -437,15 +445,28 @@ export function FamilyTab({
           </div>
           <span
             className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-              demoMode ? 'bg-amber-500/15 text-amber-400' : 'app-pill-accent'
+              demoMode
+                ? 'bg-amber-500/15 text-amber-400'
+                : !apiUrlValid
+                  ? 'bg-rose-500/15 text-rose-400'
+                  : 'app-pill-accent'
             }`}
           >
-            {demoMode ? 'Демо-режим' : 'Подключено'}
+            {demoMode ? 'Демо-режим' : !apiUrlValid ? 'Ошибка URL' : 'Подключено'}
           </span>
         </button>
 
         {showConnection && (
           <div className="pt-2 space-y-2.5 border-t border-[var(--border-subtle)]">
+            <div className="app-well rounded-xl px-3 py-2 text-[11px] space-y-0.5">
+              <div className="text-[var(--text-secondary)]">
+                Текущий URL ({apiInfo.source === 'env' ? 'GitHub VITE_API_URL' : apiInfo.source === 'storage' ? 'настройки устройства' : apiInfo.source === 'url' ? 'из ссылки' : 'не задан'}):
+              </div>
+              <div className={`font-mono break-all ${apiUrlValid ? 'text-[var(--text-primary)]' : 'text-rose-400'}`}>
+                {apiUrl || '— не указан —'}
+              </div>
+            </div>
+
             <p className="text-[11px] text-[var(--text-secondary)]">
               Вставьте персональную ссылку-приглашение целиком (или укажите URL Apps Script и токен вручную):
             </p>
@@ -456,7 +477,7 @@ export function FamilyTab({
               placeholder="Вставьте ссылку ?t=... или ?s=...&t=..."
               className="w-full app-input rounded-xl px-3 py-2 text-xs font-mono"
             />
-            <details className="text-[11px] text-[var(--text-secondary)]">
+            <details open={!apiUrlValid} className="text-[11px] text-[var(--text-secondary)]">
               <summary className="cursor-pointer select-none py-1">Ручные поля (URL и токен)</summary>
               <div className="space-y-2 pt-2">
                 <input
@@ -488,7 +509,8 @@ export function FamilyTab({
                 disabled={pinging}
                 onClick={async () => {
                   setPinging(true);
-                  const res = await api.pingServer();
+                  const testUrl = apiUrlInput.trim() !== apiUrl ? apiUrlInput.trim() : undefined;
+                  const res = await api.pingServer(testUrl);
                   setPingResult(res);
                   setPinging(false);
                 }}
