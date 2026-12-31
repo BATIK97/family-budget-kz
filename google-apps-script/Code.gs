@@ -175,6 +175,12 @@ function initSpreadsheet() {
   }
 
   Logger.log('Таблица «Семейный Бюджет KZ» успешно инициализирована.');
+  try {
+    DriveApp.getRootFolder().getName();
+    Logger.log('✅ Доступ к Google Диску подтверждён (файлы чеков будут сохраняться в папку «' + RECEIPTS_DRIVE_FOLDER_NAME + '»).');
+  } catch (err) {
+    Logger.log('⚠️ Доступ к Google Диску не подтверждён: ' + err);
+  }
   printInviteLinks();
 }
 
@@ -551,6 +557,16 @@ function addTransaction_(item, authMember) {
 
   const type = String(item.type) === 'income' ? 'income' : 'expense';
   const id = item.id ? String(item.id) : 'tx_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+
+  // Идемпотентность: если клиент сделал автоповтор (Safari Load failed), не создаём дубль
+  if (item.id && sheet.getLastRow() > 1) {
+    const existingIds = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+    for (let i = 0; i < existingIds.length; i++) {
+      if (String(existingIds[i][0]) === id) {
+        return getFullState_(authMember);
+      }
+    }
+  }
   const dateStr = normalizeDateCell_(item.date) || formatDateISO_(new Date());
   const category = String(item.category || (type === 'income' ? 'salary' : 'groceries'));
   const memberId = String(item.memberId) === 'member2' ? 'member2' : String(item.memberId) === 'member1' ? 'member1' : authMember.id;
