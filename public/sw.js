@@ -1,12 +1,7 @@
-const CACHE_NAME = 'family-budget-kz-v1';
+const CACHE_NAME = 'family-budget-kz-v2';
 
-self.addEventListener('install', (event) => {
+self.addEventListener('install', () => {
   self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(['./', './index.html', './manifest.webmanifest?v=1', './icon-192.png?v=1']).catch(() => undefined)
-    )
-  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -27,16 +22,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Навигация и ассеты: сначала сеть, при офлайне — кэш
+  // Перехватываем только навигацию HTML (для быстрого офлайн-открытия оболочки); API и JS-чанки не трогаем
+  if (req.mode !== 'navigate') return;
+
   event.respondWith(
     fetch(req)
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => undefined);
+          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', clone)).catch(() => undefined);
         }
         return res;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+      .catch(() => caches.match('./index.html'))
   );
 });

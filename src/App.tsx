@@ -68,7 +68,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3400);
+    const t = setTimeout(() => setToast(null), toast.type === 'err' ? 7500 : 3400);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -482,7 +482,9 @@ export default function App() {
       {/* Toast-уведомление */}
       {toast && (
         <div
-          className={`fixed safe-toast-top left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl text-xs font-semibold shadow-xl max-w-[90vw] text-center ${
+          role="status"
+          onClick={() => setToast(null)}
+          className={`fixed safe-toast-top left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl text-xs font-semibold shadow-xl max-w-[92vw] text-center cursor-pointer leading-relaxed ${
             toast.type === 'err'
               ? 'bg-rose-600 text-white'
               : 'app-card text-[var(--text-primary)]'

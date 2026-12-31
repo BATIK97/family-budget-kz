@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { DIGEST_DAY_OPTIONS, MEMBER_COLOR_PRESETS } from '../constants/categories';
 import {
+  api,
   applyInviteString,
   resolveApiUrl,
   resolveAuthToken,
@@ -86,6 +87,8 @@ export function FamilyTab({
   const [tokenInput, setTokenInput] = useState(() => resolveAuthToken());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmRotateId, setConfirmRotateId] = useState<MemberId | null>(null);
+  const [pingResult, setPingResult] = useState<{ ok: boolean; detail: string } | null>(null);
+  const [pinging, setPinging] = useState(false);
 
   useEffect(() => {
     setFamilyName(settings.familyName);
@@ -472,13 +475,39 @@ export function FamilyTab({
                 />
               </div>
             </details>
-            <button
-              type="button"
-              onClick={handleSaveConnection}
-              className="w-full py-2.5 rounded-xl app-btn-primary text-xs font-semibold transition"
-            >
-              Подключить Google Таблицу
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleSaveConnection}
+                className="py-2.5 rounded-xl app-btn-primary text-xs font-semibold transition"
+              >
+                Подключить
+              </button>
+              <button
+                type="button"
+                disabled={pinging}
+                onClick={async () => {
+                  setPinging(true);
+                  const res = await api.pingServer();
+                  setPingResult(res);
+                  setPinging(false);
+                }}
+                className="py-2.5 rounded-xl app-well text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition disabled:opacity-50"
+              >
+                {pinging ? 'Проверка…' : 'Проверить связь'}
+              </button>
+            </div>
+            {pingResult && (
+              <div
+                className={`p-2.5 rounded-xl text-[11px] leading-relaxed ${
+                  pingResult.ok
+                    ? 'bg-emerald-500/12 text-emerald-300 border border-emerald-500/25'
+                    : 'bg-rose-500/12 text-rose-300 border border-rose-500/25'
+                }`}
+              >
+                {pingResult.detail}
+              </div>
+            )}
           </div>
         )}
       </section>

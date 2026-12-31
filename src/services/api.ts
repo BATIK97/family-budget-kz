@@ -195,11 +195,12 @@ export function applyInviteString(raw: string): { ok: boolean; apiUrl: string; t
       u.searchParams.get('key') ||
       ''
     ).trim();
-    if (apiParam) saveApiUrl(apiParam);
+    if (apiParam && isValidGasExecUrl(apiParam)) saveApiUrl(apiParam);
     if (tokenParam.length >= 16) saveAuthToken(tokenParam);
+    const resolvedApi = (apiParam && isValidGasExecUrl(apiParam) ? apiParam : '') || resolveApiUrl();
     return {
-      ok: Boolean(tokenParam.length >= 16 && (apiParam || resolveApiUrl())),
-      apiUrl: apiParam || resolveApiUrl(),
+      ok: Boolean(tokenParam.length >= 16 && resolvedApi),
+      apiUrl: resolvedApi,
       token: tokenParam,
     };
   } catch {
@@ -274,42 +275,117 @@ function sortTransactions(list: Transaction[]): Transaction[] {
   });
 }
 
+function isNetworkFetchError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    err instanceof TypeError ||
+    /load failed|failed to fetch|networkerror|network request failed|cancelled|aborted/i.test(msg)
+  );
+}
+
+function isValidGasExecUrl(url: string): boolean {
+  return /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec(?:[?#].*)?$/i.test(
+    url.trim()
+  );
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function callGasApi<T>(
   action: string,
   data: Record<string, unknown> = {},
-  options?: { skipToken?: boolean; apiUrlOverride?: string }
+  options?: { skipToken?: boolean; apiUrlOverride?: string; timeoutMs?: number; retries?: number }
 ): Promise<T> {
   const apiUrl = (options?.apiUrlOverride || resolveApiUrl()).trim();
   if (!apiUrl) {
     throw new Error('Не указан URL Google Apps Script');
   }
+  if (!isValidGasExecUrl(apiUrl)) {
+    throw new Error(
+      'Неверный URL Google Apps Script — нужна ссылка вида https://script.google.com/macros/s/.../exec'
+    );
+  }
 
   const token = options?.skipToken ? '' : resolveAuthToken();
+  const maxRetries = options?.retries ?? 2;
+  const timeoutMs = options?.timeoutMs ?? 25000;
+  const bodyStr = JSON.stringify({ action, token, data });
 
-  // text/plain — обходит CORS preflight OPTIONS, который не поддерживается Google Apps Script
-  const response = await fetch(apiUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
-    body: JSON.stringify({
-      action,
-      token,
-      data,
-    }),
-  });
+  let lastErr: unknown = null;
 
-  if (!response.ok) {
-    throw new Error(`Ошибка сервера (${response.status})`);
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    try {
+      // text/plain обходит CORS preflight OPTIONS, credentials: 'omit' защищает от конфликта Google-аккаунтов в Safari
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        mode: 'cors',
+        credentials: 'omit',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+        },
+        body: bodyStr,
+        signal: controller?.signal,
+      });
+
+      if (timer) clearTimeout(timer);
+
+      if (!response.ok) {
+        throw new Error(`Ошибка сервера Google (${response.status})`);
+      }
+
+      const rawText = await response.text();
+      let json: { ok?: boolean; data?: T; error?: string; code?: number };
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          'Google Apps Script вернул HTML вместо JSON. Проверьте: 1) в Apps Script выполнен initSpreadsheet (выдан доступ к Google Диску); 2) в развёртывании «У кого есть доступ» = «Все».'
+        );
+      }
+
+      if (!json.ok) {
+        const err = new Error(json.error || 'Неизвестная ошибка сервера') as Error & {
+          code?: number;
+        };
+        err.code = json.code;
+        throw err;
+      }
+      return json.data as T;
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastErr = err;
+
+      const aborted = err instanceof DOMException && err.name === 'AbortError';
+      if (aborted) {
+        throw new Error('Сервер Google отвечает слишком долго. Попробуйте ещё раз.');
+      }
+
+      // На iOS Safari PWA после выхода из фона/камеры первый fetch часто падает с TypeError: Load failed — повторяем
+      if (attempt < maxRetries && isNetworkFetchError(err)) {
+        await waitMs(attempt === 0 ? 400 : 950);
+        continue;
+      }
+      break;
+    }
   }
 
-  const json = await response.json();
-  if (!json.ok) {
-    const err = new Error(json.error || 'Неизвестная ошибка сервера') as Error & { code?: number };
-    err.code = json.code;
-    throw err;
+  if (isNetworkFetchError(lastErr)) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Нет подключения к интернету. Проверьте сеть и повторите.');
+    }
+    throw new Error(
+      'Нет ответа от Google Таблицы (Load failed). Если вы только что обновили Code.gs: 1) запустите в Apps Script функцию initSpreadsheet и выдайте доступ к Google Диску; 2) в «Управление развёртываниями» выберите «Новая версия» и доступ «Все».'
+    );
   }
-  return json.data as T;
+
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 export const api = {
@@ -349,7 +425,66 @@ export const api = {
         ],
       };
     }
-    return callGasApi<FetchedReceiptDetails>('fetchReceiptDetails', { receiptUrl });
+    return callGasApi<FetchedReceiptDetails>(
+      'fetchReceiptDetails',
+      { receiptUrl },
+      { timeoutMs: 20000, retries: 1 }
+    );
+  },
+
+  async pingServer(): Promise<{ ok: boolean; detail: string }> {
+    const apiUrl = resolveApiUrl().trim();
+    if (!apiUrl) return { ok: false, detail: 'URL Google Apps Script не указан' };
+    if (!isValidGasExecUrl(apiUrl)) {
+      return { ok: false, detail: 'Неверный формат URL (нужен https://script.google.com/macros/s/.../exec)' };
+    }
+    const pingUrl = `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}_=${Date.now()}`;
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+      try {
+        const resp = await fetch(pingUrl, {
+          method: 'GET',
+          mode: 'cors',
+          credentials: 'omit',
+          redirect: 'follow',
+          signal: controller?.signal,
+        });
+        if (timer) clearTimeout(timer);
+        if (!resp.ok) return { ok: false, detail: `HTTP ${resp.status}` };
+        const text = await resp.text();
+        let json: { ok?: boolean; service?: string; error?: string };
+        try {
+          json = JSON.parse(text);
+        } catch {
+          return {
+            ok: false,
+            detail:
+              'Apps Script вернул HTML вместо JSON — запустите initSpreadsheet (разрешите Google Диск) и проверьте доступ «Все» в развёртывании.',
+          };
+        }
+        if (json && json.ok) {
+          return { ok: true, detail: `Связь ОК (${json.service || 'GAS'})` };
+        }
+        return { ok: false, detail: json?.error || 'Некорректный ответ сервера' };
+      } catch (err) {
+        if (timer) clearTimeout(timer);
+        lastErr = err;
+        if (attempt === 0 && isNetworkFetchError(err)) {
+          await waitMs(400);
+          continue;
+        }
+        break;
+      }
+    }
+    return {
+      ok: false,
+      detail:
+        lastErr instanceof Error
+          ? `${lastErr.message} — проверьте разрешения (initSpreadsheet) и доступ «Все» в развёртывании Apps Script`
+          : 'Нет связи с Apps Script',
+    };
   },
 
   async getReceiptItems(txId: string): Promise<{ items: ReceiptItem[]; fileUrl: string }> {
@@ -365,13 +500,13 @@ export const api = {
     receiptOptions?: { receiptItems?: ReceiptItem[]; saveReceiptFile?: boolean }
   ): Promise<AppState> {
     const items = receiptOptions?.receiptItems || [];
+    const clientTxId = 'tx_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
     if (isDemoModeActive()) {
       const state = getDemoState();
-      const id = 'tx_' + Date.now();
-      if (items.length > 0) saveDemoReceiptItems(id, items);
+      if (items.length > 0) saveDemoReceiptItems(clientTxId, items);
       const newTx: Transaction = {
         ...tx,
-        id,
+        id: clientTxId,
         receiptItemsCount: items.length,
         createdBy: state.currentMemberId,
         createdAt: new Date().toISOString(),
@@ -385,6 +520,7 @@ export const api = {
     }
     const state = await callGasApi<AppState>('addTransaction', {
       ...(tx as unknown as Record<string, unknown>),
+      id: clientTxId,
       receiptItems: items,
       saveReceiptFile: receiptOptions?.saveReceiptFile !== false,
     });
