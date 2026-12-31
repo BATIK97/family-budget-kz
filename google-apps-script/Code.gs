@@ -17,6 +17,7 @@ const SHEET_NAMES = {
   TRANSACTIONS: 'Transactions',
   MEMBERS: 'Members',
   SETTINGS: 'Settings',
+  RECEIPTS: 'Receipts',
 };
 
 const TX_HEADERS = [
@@ -32,7 +33,21 @@ const TX_HEADERS = [
   'receiptUrl',
   'createdBy',
   'createdAt',
+  'receiptFileUrl',
+  'receiptItemsCount',
 ];
+
+const RECEIPT_HEADERS = [
+  'txId',
+  'date',
+  'vendor',
+  'total',
+  'itemsJson',
+  'fileUrl',
+  'createdAt',
+];
+
+const RECEIPTS_DRIVE_FOLDER_NAME = 'Чеки — Семейный Бюджет';
 
 const MEMBER_HEADERS = [
   'id',
@@ -115,8 +130,14 @@ function initSpreadsheet() {
 
   // 1) Transactions
   const txSheet = getOrCreateSheet_(ss, SHEET_NAMES.TRANSACTIONS, TX_HEADERS);
+  ensureTransactionsColumns_(txSheet);
   txSheet.getRange('C:C').setNumberFormat('@');
   txSheet.getRange('L:L').setNumberFormat('@');
+
+  // 4) Receipts (детализация позиций чеков ОФД + ссылка на отдельный файл в Google Диске)
+  const recSheet = getOrCreateSheet_(ss, SHEET_NAMES.RECEIPTS, RECEIPT_HEADERS);
+  recSheet.getRange('B:B').setNumberFormat('@');
+  recSheet.getRange('G:G').setNumberFormat('@');
 
   // 2) Members
   const memSheet = getOrCreateSheet_(ss, SHEET_NAMES.MEMBERS, MEMBER_HEADERS);
@@ -260,7 +281,8 @@ function doPost(e) {
       return jsonResponse_({ ok: false, error: auth.error, code: 403 });
     }
 
-    const isWriteAction = action !== 'getState';
+    const isWriteAction =
+      action !== 'getState' && action !== 'fetchReceiptDetails' && action !== 'getReceiptItems';
     const lock = isWriteAction ? LockService.getScriptLock() : null;
     if (lock) {
       lock.waitLock(15000);
@@ -271,6 +293,12 @@ function doPost(e) {
       switch (action) {
         case 'getState':
           result = getFullState_(auth.member);
+          break;
+        case 'fetchReceiptDetails':
+          result = fetchReceiptDetails_(data.receiptUrl);
+          break;
+        case 'getReceiptItems':
+          result = getReceiptItems_(data.txId);
           break;
         case 'addTransaction':
           result = addTransaction_(data, auth.member);
@@ -497,6 +525,8 @@ function readTransactions_(ss) {
       receiptUrl: String(r[9] || ''),
       createdBy: createdBy,
       createdAt: String(r[11] || ''),
+      receiptFileUrl: String(r[12] || ''),
+      receiptItemsCount: Math.max(0, Math.round(toNum_(r[13]))),
     });
   }
 
@@ -525,7 +555,32 @@ function addTransaction_(item, authMember) {
   const category = String(item.category || (type === 'income' ? 'salary' : 'groceries'));
   const memberId = String(item.memberId) === 'member2' ? 'member2' : String(item.memberId) === 'member1' ? 'member1' : authMember.id;
   const createdAt = new Date().toISOString();
+  const titleStr = String(item.title || '').trim();
+  const vendorStr = String(item.vendor || '').trim();
+  const commentStr = String(item.comment || '').trim();
+  const receiptUrlStr = String(item.receiptUrl || '').trim();
+  const receiptItems = sanitizeReceiptItems_(item.receiptItems);
 
+  let receiptFileUrl = String(item.receiptFileUrl || '').trim();
+  if (receiptItems.length > 0) {
+    const savedRec = saveReceiptRecord_(
+      ss,
+      {
+        txId: id,
+        date: dateStr,
+        vendor: vendorStr || titleStr,
+        category: category,
+        total: round2_(amount),
+        memberId: memberId,
+        receiptUrl: receiptUrlStr,
+      },
+      receiptItems,
+      item.saveReceiptFile !== false
+    );
+    if (savedRec.fileUrl) receiptFileUrl = savedRec.fileUrl;
+  }
+
+  ensureTransactionsColumns_(sheet);
   const row = [
     id,
     type,
@@ -533,12 +588,14 @@ function addTransaction_(item, authMember) {
     category,
     round2_(amount),
     memberId,
-    String(item.title || '').trim(),
-    String(item.vendor || '').trim(),
-    String(item.comment || '').trim(),
-    String(item.receiptUrl || '').trim(),
+    titleStr,
+    vendorStr,
+    commentStr,
+    receiptUrlStr,
     authMember.id,
     createdAt,
+    receiptFileUrl,
+    receiptItems.length,
   ];
 
   sheet.appendRow(row);
@@ -553,6 +610,7 @@ function updateTransaction_(item, authMember) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   ensureInitialized_(ss);
   const sheet = ss.getSheetByName(SHEET_NAMES.TRANSACTIONS);
+  ensureTransactionsColumns_(sheet);
   const targetId = String(item.id || '');
   if (!targetId) throw new Error('Не указан ID операции');
 
@@ -573,20 +631,55 @@ function updateTransaction_(item, authMember) {
   const type = String(item.type) === 'income' ? 'income' : 'expense';
   const category = String(item.category || existing[3] || (type === 'income' ? 'other_inc' : 'other_exp'));
   const memberId = String(item.memberId) === 'member2' ? 'member2' : 'member1';
+  const dateStr = normalizeDateCell_(item.date) || normalizeDateCell_(existing[2]);
+  const titleStr = String(item.title || '').trim();
+  const vendorStr = String(item.vendor || '').trim();
+  const commentStr = String(item.comment || '').trim();
+  const receiptUrlStr = String(item.receiptUrl || '').trim();
+
+  let receiptFileUrl = String(typeof item.receiptFileUrl !== 'undefined' ? item.receiptFileUrl : existing[12] || '').trim();
+  let receiptItemsCount = Math.max(0, Math.round(toNum_(existing[13])));
+
+  if (Array.isArray(item.receiptItems)) {
+    const cleanItems = sanitizeReceiptItems_(item.receiptItems);
+    receiptItemsCount = cleanItems.length;
+    if (cleanItems.length > 0) {
+      const savedRec = saveReceiptRecord_(
+        ss,
+        {
+          txId: targetId,
+          date: dateStr,
+          vendor: vendorStr || titleStr,
+          category: category,
+          total: round2_(amount),
+          memberId: memberId,
+          receiptUrl: receiptUrlStr,
+        },
+        cleanItems,
+        item.saveReceiptFile !== false
+      );
+      if (savedRec.fileUrl) receiptFileUrl = savedRec.fileUrl;
+    } else if (!receiptUrlStr) {
+      deleteReceiptRecord_(ss, targetId);
+      receiptFileUrl = '';
+    }
+  }
 
   const updatedRow = [
     targetId,
     type,
-    normalizeDateCell_(item.date) || normalizeDateCell_(existing[2]),
+    dateStr,
     category,
     round2_(amount),
     memberId,
-    String(item.title || '').trim(),
-    String(item.vendor || '').trim(),
-    String(item.comment || '').trim(),
-    String(item.receiptUrl || '').trim(),
+    titleStr,
+    vendorStr,
+    commentStr,
+    receiptUrlStr,
     String(existing[10] || authMember.id),
     String(existing[11] || new Date().toISOString()),
+    receiptFileUrl,
+    receiptItemsCount,
   ];
 
   sheet.getRange(rowIndex, 1, 1, TX_HEADERS.length).setValues([updatedRow]);
@@ -606,6 +699,7 @@ function deleteTransaction_(id, authMember) {
   for (let i = 1; i < values.length; i++) {
     if (String(values[i][0]) === targetId) {
       sheet.deleteRow(i + 1);
+      deleteReceiptRecord_(ss, targetId);
       return getFullState_(authMember);
     }
   }
@@ -1030,6 +1124,492 @@ function buildWeeklyDigestText_(transactions, members, settings) {
 }
 
 // ============================================================================
+// 5B. ЗАГРУЗКА ПОЗИЦИЙ ЧЕКА ОФД РК И СОХРАНЕНИЕ ОТДЕЛЬНЫМ ФАЙЛОМ В GOOGLE ДИСК
+// ============================================================================
+
+function ensureTransactionsColumns_(txSheet) {
+  if (!txSheet || txSheet.getLastRow() === 0) return;
+  const lastCol = txSheet.getLastColumn();
+  if (lastCol < TX_HEADERS.length) {
+    const missing = TX_HEADERS.slice(lastCol);
+    txSheet
+      .getRange(1, lastCol + 1, 1, missing.length)
+      .setValues([missing])
+      .setFontWeight('bold')
+      .setBackground('#1f2937')
+      .setFontColor('#f8fafc');
+  }
+}
+
+function sanitizeReceiptItems_(rawItems) {
+  if (!Array.isArray(rawItems)) return [];
+  const out = [];
+  for (let i = 0; i < rawItems.length && i < 200; i++) {
+    const it = rawItems[i];
+    if (!it || typeof it !== 'object') continue;
+    const name = String(it.name || '').trim().slice(0, 180);
+    if (!name) continue;
+    const quantity = Math.max(0, round3_(toNum_(it.quantity) || 1));
+    const sum = Math.max(0, round2_(toNum_(it.sum)));
+    const price = Math.max(0, round2_(toNum_(it.price) || (quantity > 0 ? sum / quantity : sum)));
+    const entry = { name: name, quantity: quantity, price: price, sum: sum };
+    const barcode = String(it.barcode || '').trim();
+    if (barcode) entry.barcode = barcode.slice(0, 48);
+    out.push(entry);
+  }
+  return out;
+}
+
+function round3_(n) {
+  return Math.round(n * 1000) / 1000;
+}
+
+function fetchReceiptDetails_(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!/^https?:\/\//i.test(url)) {
+    return { available: false, items: [], reason: 'Некорректная ссылка на чек ОФД' };
+  }
+
+  const hostMatch = url.match(/^https?:\/\/([^/?#]+)/i);
+  const host = hostMatch ? hostMatch[1].toLowerCase().replace(/^www\./, '') : '';
+  const qIdx = url.indexOf('?');
+  const queryStr = qIdx !== -1 ? url.slice(qIdx + 1).split('#')[0] : '';
+
+  if (!host || /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(host)) {
+    return { available: false, items: [], reason: 'Недопустимый адрес ОФД' };
+  }
+
+  // 1) Казахтелеком ОФД (consumer.oofd.kz / oofd.kz) — публичный JSON-эндпоинт чека
+  if (host.indexOf('oofd.kz') !== -1 && queryStr) {
+    return fetchOofdKazakhtelecom_(queryStr, host);
+  }
+
+  // 2) Транстелеком ОФД (ofd1.kz) — стандартный GET без обхода капчи
+  if (host.indexOf('ofd1.kz') !== -1) {
+    return fetchOfd1Standard_(url, host);
+  }
+
+  // 3) Остальные ОФД (kofd.kz и др.) — стандартная проверка открытого JSON, без обхода защит
+  return fetchGenericOfdJson_(url, host);
+}
+
+function fetchOofdKazakhtelecom_(queryStr, host) {
+  const endpoint = 'https://consumer.oofd.kz/api/consumer-proxy/api/tickets/get-by-url?' + queryStr;
+  try {
+    const resp = UrlFetchApp.fetch(endpoint, {
+      method: 'get',
+      muteHttpExceptions: true,
+      validateHttpsCertificates: false,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'FamilyBudgetKZ/1.0',
+      },
+    });
+    const code = resp.getResponseCode();
+    if (code !== 200) {
+      return {
+        available: false,
+        provider: host,
+        items: [],
+        reason: 'ОФД Казахтелеком вернул статус ' + code + ' (чек можно открыть по ссылке)',
+      };
+    }
+
+    const data = JSON.parse(resp.getContentText() || '{}');
+    const ticket = data && data.ticket;
+    if (!ticket) {
+      return {
+        available: false,
+        provider: host,
+        items: [],
+        reason: 'Чек ещё не появился в базе ОФД или недоступен',
+      };
+    }
+
+    const rawItems = Array.isArray(ticket.items) ? ticket.items : [];
+    const products = [];
+    const adjByName = {};
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const it = rawItems[i];
+      const itemType = it.itemType;
+      if (!itemType || itemType === 1) {
+        products.push(it);
+      } else if (itemType === 5 && it.discount) {
+        const dName = String(it.discount.name || '');
+        adjByName[dName] = (adjByName[dName] || 0) + toNum_(it.discount.sum);
+      } else if (itemType === 3) {
+        const mObj = it.markup || it.commodity || {};
+        const mName = String(mObj.name || '');
+        adjByName[mName] = (adjByName[mName] || 0) - toNum_(mObj.sum);
+      }
+    }
+
+    const items = [];
+    for (let i = 0; i < products.length; i++) {
+      const c = products[i].commodity || products[i];
+      const name = String(c.name || '').trim();
+      if (!name) continue;
+      const qty = toNum_(c.quantity) > 0 ? round3_(toNum_(c.quantity)) : 1;
+      const netSum = Math.max(0, round2_(toNum_(c.sum) - (adjByName[name] || 0)));
+      const unitPrice = qty > 0 ? round2_(netSum / qty) : round2_(toNum_(c.price));
+      const row = { name: name, quantity: qty, price: unitPrice, sum: netSum };
+      if (c.barcode) row.barcode = String(c.barcode).trim();
+      items.push(row);
+    }
+
+    let dateIso = '';
+    if (ticket.transactionDate) {
+      const parsed = new Date(ticket.transactionDate);
+      if (!isNaN(parsed.getTime())) {
+        dateIso = formatDateISO_(parsed);
+      } else {
+        dateIso = normalizeDateCell_(ticket.transactionDate);
+      }
+    }
+
+    const merchantName = String(data.orgTitle || data.orgName || '').trim();
+    const totalSum = round2_(toNum_(ticket.totalSum));
+
+    return {
+      available: items.length > 0 || Boolean(merchantName),
+      provider: host,
+      merchantName: merchantName,
+      date: dateIso || undefined,
+      totalSum: totalSum > 0 ? totalSum : undefined,
+      items: items,
+      reason: items.length === 0 ? 'В ответе ОФД нет товарных позиций' : undefined,
+    };
+  } catch (err) {
+    Logger.log('fetchOofdKazakhtelecom_ error: ' + err);
+    return {
+      available: false,
+      provider: host,
+      items: [],
+      reason: 'Не удалось загрузить позиции с oofd.kz (сумма, дата и ссылка сохранены)',
+    };
+  }
+}
+
+function fetchOfd1Standard_(receiptUrl, host) {
+  try {
+    const resp = UrlFetchApp.fetch(receiptUrl, {
+      method: 'get',
+      muteHttpExceptions: true,
+      validateHttpsCertificates: false,
+      headers: {
+        Accept: 'text/html,application/xhtml+xml',
+        'User-Agent': 'FamilyBudgetKZ/1.0',
+      },
+    });
+    const code = resp.getResponseCode();
+    const html = String(resp.getContentText() || '');
+    if (code !== 200 || !html) {
+      return {
+        available: false,
+        provider: host,
+        items: [],
+        reason: 'ОФД ' + host + ' не отдал чек автоматически (HTTP ' + code + ')',
+      };
+    }
+
+    // Если страница защищена капчей — не обходим, честно сообщаем пользователю
+    if (/captcha|recaptcha|g-recaptcha|hcaptcha/i.test(html) && html.indexOf('ready_ticket__items_list') === -1) {
+      return {
+        available: false,
+        provider: host,
+        items: [],
+        reason: 'ОФД ' + host + ' защищён капчей — перечень товаров доступен по ссылке чека',
+      };
+    }
+
+    const items = [];
+    const liMatches = html.match(/<li[\s\S]*?<\/li>/gi) || [];
+    const priceRe = /([\d\s]+\.\d{2})\s*[x×х]\s*([\d.,]+)\s*[^=]*=\s*([\d\s]+\.\d{2})/i;
+
+    for (let i = 0; i < liMatches.length; i++) {
+      const li = liMatches[i];
+      if (li.indexOf('ready_ticket__item') === -1) continue;
+      const nameMatch = li.match(/<span[^>]*class="[^"]*wb-all[^"]*"[^>]*>([\s\S]*?)<\/span>/i) ||
+        li.match(/<span[^>]*>([\s\S]*?)<\/span>/i);
+      if (!nameMatch) continue;
+
+      const rawName = stripHtml_(nameMatch[1]);
+      const bcMatch = rawName.match(/^(\d{6,})\s+/);
+      const barcode = bcMatch ? bcMatch[1] : '';
+      const name = rawName.replace(/^\d{6,}\s*/, '').trim();
+      if (!name) continue;
+
+      const itemBlock = stripHtml_(li.replace(/^[\s\S]*?ready_ticket__item[^>]*>/i, ''));
+      const pm = itemBlock.match(priceRe);
+      const price = pm ? round2_(toNum_(pm[1])) : 0;
+      const qty = pm ? round3_(toNum_(pm[2])) || 1 : 1;
+      const sum = pm ? round2_(toNum_(pm[3])) : price;
+      const entry = { name: name, quantity: qty, price: price, sum: sum };
+      if (barcode) entry.barcode = barcode;
+      items.push(entry);
+    }
+
+    const merchantMatch = html.match(/ticket_header[\s\S]*?<span[^>]*>([\s\S]*?)<\/span>/i);
+    const merchantName = merchantMatch ? stripHtml_(merchantMatch[1]) : '';
+    const dateMatch = html.match(/ticket_date_time[^>]*>([\s\S]*?)<\/[^>]+>/i);
+    let dateIso = '';
+    if (dateMatch) {
+      const dtText = stripHtml_(dateMatch[1]);
+      const ruD = dtText.match(/(\d{2})\.(\d{2})\.(\d{4})/);
+      if (ruD) dateIso = ruD[3] + '-' + ruD[2] + '-' + ruD[1];
+      else dateIso = normalizeDateCell_(dtText);
+    }
+
+    if (items.length === 0) {
+      return {
+        available: false,
+        provider: host,
+        merchantName: merchantName || undefined,
+        date: dateIso || undefined,
+        items: [],
+        reason: 'Список товаров на ' + host + ' недоступен автоматически — сумма, дата и ссылка сохранены',
+      };
+    }
+
+    return {
+      available: true,
+      provider: host,
+      merchantName: merchantName || undefined,
+      date: dateIso || undefined,
+      items: items,
+    };
+  } catch (err) {
+    Logger.log('fetchOfd1Standard_ error: ' + err);
+    return {
+      available: false,
+      provider: host,
+      items: [],
+      reason: 'Не удалось прочитать чек с ' + host + ' (сумма, дата и ссылка сохранены)',
+    };
+  }
+}
+
+function fetchGenericOfdJson_(receiptUrl, host) {
+  try {
+    const resp = UrlFetchApp.fetch(receiptUrl, {
+      method: 'get',
+      muteHttpExceptions: true,
+      validateHttpsCertificates: false,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'FamilyBudgetKZ/1.0',
+      },
+    });
+    const code = resp.getResponseCode();
+    const body = String(resp.getContentText() || '').trim();
+    if (code === 200 && body.charAt(0) === '{') {
+      const data = JSON.parse(body);
+      const tObj = data.ticket || data;
+      const rawItems = tObj.items || tObj.positions || tObj.goods || [];
+      const items = sanitizeReceiptItems_(rawItems);
+      if (items.length > 0) {
+        const merchant = String(
+          (tObj.merchant && tObj.merchant.name) || data.orgTitle || data.orgName || ''
+        ).trim();
+        return {
+          available: true,
+          provider: host,
+          merchantName: merchant || undefined,
+          items: items,
+        };
+      }
+    }
+  } catch (err) {
+    Logger.log('fetchGenericOfdJson_ note: ' + err);
+  }
+
+  return {
+    available: false,
+    provider: host,
+    items: [],
+    reason: 'Оператор ' + host + ' не отдаёт перечень товаров автоматически — сумма, дата и ссылка сохранены',
+  };
+}
+
+function stripHtml_(s) {
+  return String(s || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getReceiptItems_(txIdRaw) {
+  const txId = String(txIdRaw || '').trim();
+  if (!txId) return { items: [], fileUrl: '' };
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureInitialized_(ss);
+  const sheet = ss.getSheetByName(SHEET_NAMES.RECEIPTS);
+  if (!sheet || sheet.getLastRow() <= 1) return { items: [], fileUrl: '' };
+
+  const values = sheet.getDataRange().getValues();
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === txId) {
+      let items = [];
+      try {
+        items = sanitizeReceiptItems_(JSON.parse(String(values[i][4] || '[]')));
+      } catch (e) {
+        items = [];
+      }
+      return {
+        items: items,
+        fileUrl: String(values[i][5] || ''),
+      };
+    }
+  }
+  return { items: [], fileUrl: '' };
+}
+
+function saveReceiptRecord_(ss, txInfo, items, saveToDrive) {
+  const sheet = getOrCreateSheet_(ss, SHEET_NAMES.RECEIPTS, RECEIPT_HEADERS);
+  const settings = readSettings_(ss);
+  const members = readMembersRaw_(ss);
+  let memberName = txInfo.memberId;
+  for (let i = 0; i < members.length; i++) {
+    if (members[i].id === txInfo.memberId) {
+      memberName = members[i].name;
+      break;
+    }
+  }
+
+  let fileUrl = '';
+  if (saveToDrive) {
+    try {
+      fileUrl = createReceiptDriveFile_(ss, txInfo, memberName, settings.familyName, items);
+    } catch (err) {
+      Logger.log('Drive receipt file skipped (возможно нужно переавторизовать DriveApp): ' + err);
+    }
+  }
+
+  const values = sheet.getDataRange().getValues();
+  let rowIndex = -1;
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === String(txInfo.txId)) {
+      rowIndex = i + 1;
+      if (!fileUrl && values[i][5]) fileUrl = String(values[i][5]);
+      break;
+    }
+  }
+
+  const row = [
+    String(txInfo.txId),
+    String(txInfo.date || ''),
+    String(txInfo.vendor || ''),
+    round2_(txInfo.total || 0),
+    JSON.stringify(items),
+    fileUrl,
+    new Date().toISOString(),
+  ];
+
+  if (rowIndex !== -1) {
+    sheet.getRange(rowIndex, 1, 1, RECEIPT_HEADERS.length).setValues([row]);
+    sheet.getRange(rowIndex, 2).setNumberFormat('@');
+    sheet.getRange(rowIndex, 7).setNumberFormat('@');
+  } else {
+    sheet.appendRow(row);
+    const lastRow = sheet.getLastRow();
+    sheet.getRange(lastRow, 2).setNumberFormat('@');
+    sheet.getRange(lastRow, 7).setNumberFormat('@');
+  }
+
+  return { fileUrl: fileUrl };
+}
+
+function deleteReceiptRecord_(ss, txId) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.RECEIPTS);
+  if (!sheet || sheet.getLastRow() <= 1) return;
+  const values = sheet.getDataRange().getValues();
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === String(txId)) {
+      sheet.deleteRow(i + 1);
+      return;
+    }
+  }
+}
+
+function createReceiptDriveFile_(ss, txInfo, memberName, familyName, items) {
+  let parentFolder = null;
+  try {
+    const ssFile = DriveApp.getFileById(ss.getId());
+    const parents = ssFile.getParents();
+    if (parents.hasNext()) parentFolder = parents.next();
+  } catch (e) {
+    parentFolder = null;
+  }
+
+  let targetFolder = null;
+  const searchScope = parentFolder || DriveApp;
+  const existingFolders = searchScope.getFoldersByName(RECEIPTS_DRIVE_FOLDER_NAME);
+  if (existingFolders.hasNext()) {
+    targetFolder = existingFolders.next();
+  } else {
+    targetFolder = searchScope.createFolder(RECEIPTS_DRIVE_FOLDER_NAME);
+  }
+
+  const catLabel = EXPENSE_CATEGORY_LABELS[txInfo.category] || INCOME_CATEGORY_LABELS[txInfo.category] || txInfo.category;
+  const lines = [
+    '==========================================',
+    'ЧЕК ПОКУПКИ — ' + (familyName || 'Семейный бюджет'),
+    '==========================================',
+    'Дата:       ' + (txInfo.date || '—'),
+    'Магазин:    ' + (txInfo.vendor || 'Не указан'),
+    'Участник:   ' + (memberName || '—'),
+    'Категория:  ' + catLabel,
+    'Итого:      ' + formatKzt_(txInfo.total),
+  ];
+  if (txInfo.receiptUrl) {
+    lines.push('Чек ОФД:    ' + txInfo.receiptUrl);
+  }
+  lines.push('------------------------------------------');
+  lines.push('ПЕРЕЧЕНЬ ПОКУПОК (' + items.length + ' поз.):');
+  lines.push('------------------------------------------');
+
+  let sumItems = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    sumItems += it.sum || 0;
+    lines.push((i + 1) + '. ' + it.name);
+    lines.push(
+      '   ' +
+        it.quantity +
+        ' × ' +
+        formatKzt_(it.price) +
+        ' = ' +
+        formatKzt_(it.sum) +
+        (it.barcode ? '  [' + it.barcode + ']' : '')
+    );
+  }
+
+  lines.push('------------------------------------------');
+  lines.push('ИТОГО ПО ПОЗИЦИЯМ: ' + formatKzt_(sumItems || txInfo.total));
+  lines.push('==========================================');
+
+  const safeVendor = String(txInfo.vendor || 'check')
+    .replace(/[^a-zA-Zа-яА-Я0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 28) || 'check';
+  const fileName =
+    (txInfo.date || formatDateISO_(new Date())) +
+    '_' +
+    safeVendor +
+    '_' +
+    Math.round(txInfo.total || 0) +
+    'KZT.txt';
+
+  const file = targetFolder.createFile(fileName, lines.join('\r\n'), MimeType.PLAIN_TEXT);
+  return file.getUrl();
+}
+
+// ============================================================================
 // 6. ВСПОМОГАТЕЛЬНЫЕ УТИЛИТЫ
 // ============================================================================
 
@@ -1058,6 +1638,13 @@ function ensureInitialized_(ss) {
   ) {
     initSpreadsheet();
   }
+  if (!ss.getSheetByName(SHEET_NAMES.RECEIPTS)) {
+    const recSheet = getOrCreateSheet_(ss, SHEET_NAMES.RECEIPTS, RECEIPT_HEADERS);
+    recSheet.getRange('B:B').setNumberFormat('@');
+    recSheet.getRange('G:G').setNumberFormat('@');
+  }
+  const txSheet = ss.getSheetByName(SHEET_NAMES.TRANSACTIONS);
+  if (txSheet) ensureTransactionsColumns_(txSheet);
 }
 
 function buildInviteUrl_(webAppUrl, gasUrl, token) {
